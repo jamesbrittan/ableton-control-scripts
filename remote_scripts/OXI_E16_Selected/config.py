@@ -1,1 +1,336 @@
-"""Configuration for OXI_E16_Selected."""
+"""User-editable configuration and startup validation for OXI_E16_Selected.
+
+Edit the module-level constants below to customise the E16 layout, tag prefix,
+Short-name Table or MIDI routing. When the script starts in Live,
+:func:`load_config` checks every setting. An invalid setting falls back to its
+factory default and produces a message the script logs to ``Log.txt``; the
+other settings you made are still used.
+
+This module imports only the Python standard library so it can be unit-tested
+outside Live.
+"""
+
+import math
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+# MIDI channel as shown on the E16 (1-16). Converted to 0-15 inside Live's API.
+MIDI_CHANNEL = 1
+
+# Absolute CC numbers for E16 encoders 1-16 (factory default: CC 1-16).
+# Python's range(1, 17) stops before 17, giving CCs 1 through 16 inclusive.
+ENCODER_CCS = tuple(range(1, 17))
+
+# Supported Encoder Section sources, named once so every module uses the same
+# identifiers.
+SOURCE_SELECTED_TAGGED = "selected_tagged"
+SOURCE_MAIN_TAGGED = "main_tagged"
+SOURCE_SELECTED_SENDS = "selected_sends"
+# A frozenset is an unchangeable set: fast "is this one of these?" checks.
+VALID_SECTION_SOURCES = frozenset(
+    (SOURCE_SELECTED_TAGGED, SOURCE_MAIN_TAGGED, SOURCE_SELECTED_SENDS)
+)
+
+# Encoder Section layout (1-based encoder numbers 1-16):
+# - 1-8:   Selected Track's Tagged Parameters (blank when Main Track selected)
+# - 9-12:  Main Track's Tagged Parameters (always shown, whatever is selected)
+# - 13-16: Selected Track's Sends A-D (blank where a return track doesn't exist)
+SECTIONS = [
+    {"source": SOURCE_SELECTED_TAGGED, "encoders": range(1, 9)},
+    {"source": SOURCE_MAIN_TAGGED, "encoders": range(9, 13)},
+    {"source": SOURCE_SELECTED_SENDS, "encoders": range(13, 17)},
+]
+
+# Prefix that marks a Rack macro as a Tagged Parameter (for example "!HPF" or
+# "!5 Drive"). Untagged macros are left alone for Push.
+TAG_PREFIX = "!"
+
+# Optional Short-name Table: maps full parameter names (matched case-insensitively)
+# to hand-picked 4-character Labels, taking priority over automatic abbreviation.
+SHORT_NAMES: dict[str, str] = {
+    # "Filter Cutoff": "Cut",
+    # "Dry/Wet": "Mix",
+}
+
+# CC sent by pushing encoder 16 (momentary, value 127 on press) to trigger
+# double-press Hardware Recall on the MX12 script. Must not clash with ENCODER_CCS.
+RECALL_TRIGGER_CC = 100
+
+# Maximum gap in seconds between two recall presses to count as a double press
+# (above 0, at most 5).
+DOUBLE_PRESS_SECONDS = 0.4
+
+# Leave False when using the main Lua script (Live's native CC feedback moves
+# the E16 LED rings). Set True only when using the fallback script-encoder Lua.
+SEND_SYSEX_VALUES = False
+
+# Non-commercial SysEx manufacturer ID shared with the E16 Lua script (0x00-0x7F).
+SYSEX_MANUFACTURER_ID = 0x7D
+
+# Folder (Python package) name of the companion MX12 Remote Script, imported
+# on double press to call its hardware_recall() entry point.
+MX12_SCRIPT_PACKAGE = "Faderfox_MX12_Mixer"
+
+NUM_ENCODERS = 16
+MAX_DOUBLE_PRESS_SECONDS = 5.0
+_MIDI_DATA_MAX = 0x7F
+
+
+@dataclass(frozen=True)
+class E16Config:
+    """Validated runtime settings for OXI_E16_Selected.
+
+    The field defaults are the *factory* settings, written out here rather
+    than taken from the constants above. The constants are what the user
+    edits; if one is invalid it must fall back to these factory values, not
+    to the same invalid value.
+    """
+
+    midi_channel: int = 1
+    encoder_ccs: tuple[int, ...] = tuple(range(1, 17))
+    sections: tuple[dict[str, Any], ...] = (
+        {"source": SOURCE_SELECTED_TAGGED, "encoders": tuple(range(1, 9))},
+        {"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(9, 13))},
+        {"source": SOURCE_SELECTED_SENDS, "encoders": tuple(range(13, 17))},
+    )
+    tag_prefix: str = "!"
+    short_names: tuple[tuple[str, str], ...] = ()
+    recall_trigger_cc: int = 100
+    double_press_seconds: float = 0.4
+    send_sysex_values: bool = False
+    sysex_manufacturer_id: int = 0x7D
+    mx12_script_package: str = "Faderfox_MX12_Mixer"
+
+    @property
+    def midi_channel_index(self) -> int:
+        """Return the 0-based MIDI channel (0-15) expected by Live's API."""
+        return self.midi_channel - 1
+
+    def short_names_dict(self) -> dict[str, str]:
+        """Return the Short-name Table as a plain dictionary."""
+        return dict(self.short_names)
+
+
+DEFAULT_CONFIG = E16Config()
+
+
+def _show(value: Any) -> str:
+    """Return a short, safe description of a user-supplied value for Log.txt.
+
+    ``repr()`` can itself raise (Python 3.11 refuses to turn an int of more
+    than 4,300 digits into text) and can be enormous, so cap it.
+    """
+    try:
+        text = repr(value)
+    except Exception:
+        return f"<a very large {type(value).__name__}>"
+    return text if len(text) <= 40 else f"{text[:37]}..."
+
+
+def _is_plain_int(value: Any) -> bool:
+    """Return True for an int that is not a bool (bool subclasses int in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_midi_value(value: Any) -> bool:
+    """Return True for a valid 7-bit MIDI data value (0-127)."""
+    return _is_plain_int(value) and 0 <= value <= _MIDI_DATA_MAX
+
+
+def _is_sequence(value: Any) -> bool:
+    """Return True for a list, tuple or range. A str is also a Sequence in
+    Python, so strings and bytes are ruled out explicitly."""
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
+
+
+def _is_valid_double_press_seconds(value: Any) -> bool:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        seconds = float(value)
+    except OverflowError:
+        # An int too big to be a float, e.g. 10**400.
+        return False
+    # math.isfinite rejects NaN and infinity.
+    return math.isfinite(seconds) and 0 < seconds <= MAX_DOUBLE_PRESS_SECONDS
+
+
+def _validate_encoder_ccs(values: Any) -> str | None:
+    """Return an error message unless ``values`` is 16 unique CC numbers."""
+    if not _is_sequence(values):
+        return f"ENCODER_CCS must be a sequence of {NUM_ENCODERS} CC numbers"
+    if len(values) != NUM_ENCODERS:
+        return f"ENCODER_CCS must contain {NUM_ENCODERS} CC numbers (got {len(values)})"
+    for item in values:
+        if not _is_midi_value(item):
+            # _show() writes the value as Python would (e.g. '5' for text
+            # versus 5 for a number), safely and kept short.
+            return f"ENCODER_CCS contains invalid CC value {_show(item)} (must be 0-127)"
+    # A set keeps one copy of each number, so a shorter set means a duplicate.
+    if len(set(values)) != len(values):
+        return "ENCODER_CCS contains duplicate CC numbers"
+    return None
+
+
+def _validate_sections(raw_sections: Any) -> str | None:
+    """Return the first problem with ``SECTIONS``, or ``None`` if it's valid.
+
+    Each section needs a known ``source`` and 1-16 encoder numbers, and each
+    encoder may appear in only one section. Sizes are checked before looping,
+    so a mistake such as ``range(13, 10**6)`` is rejected instantly.
+    """
+    if not _is_sequence(raw_sections) or len(raw_sections) > NUM_ENCODERS:
+        return "SECTIONS must be a list of section definitions"
+
+    seen_encoders: set[int] = set()
+    for idx, section in enumerate(raw_sections):
+        if not isinstance(section, Mapping):
+            return f"SECTIONS[{idx}] must be a dictionary with 'source' and 'encoders'"
+        source = section.get("source")
+        # Check it's a string first: ``in`` on a frozenset hashes the value,
+        # and an unhashable value such as a list would raise TypeError.
+        if not (isinstance(source, str) and source in VALID_SECTION_SOURCES):
+            return (
+                f"SECTIONS[{idx}] has unknown source {_show(source)} "
+                f"(expected one of {sorted(VALID_SECTION_SOURCES)})"
+            )
+        encoders = section.get("encoders")
+        if not _is_sequence(encoders) or len(encoders) > NUM_ENCODERS:
+            return f"SECTIONS[{idx}] 'encoders' must be a list of up to 16 numbers 1-16"
+        for encoder in encoders:
+            if not (_is_plain_int(encoder) and 1 <= encoder <= NUM_ENCODERS):
+                return f"SECTIONS[{idx}] has invalid encoder number {_show(encoder)} (must be 1-16)"
+            if encoder in seen_encoders:
+                return f"Encoder {encoder} appears in more than one section"
+            seen_encoders.add(encoder)
+    return None
+
+
+def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
+    """Validate raw config values, falling back per setting on error.
+
+    Args:
+        raw: Mapping of config constant names (such as ``"MIDI_CHANNEL"``) to
+            user-supplied values. Missing names use their factory defaults.
+
+    Returns:
+        ``(config, errors)``. Each invalid setting is replaced by its factory
+        default and described in ``errors``; valid settings are kept.
+        ``ENCODER_CCS`` and ``RECALL_TRIGGER_CC`` are checked together and
+        fall back together, so a partial fallback can't create a clash.
+        Invalid ``SHORT_NAMES`` entries are dropped one by one. Never raises.
+    """
+    errors: list[str] = []
+    defaults = DEFAULT_CONFIG
+
+    def setting(name: str, default: Any, is_valid: Callable[[Any], bool], rule: str) -> Any:
+        value = raw.get(name, default)
+        if is_valid(value):
+            return value
+        errors.append(f"{name} {rule} (got {_show(value)}); using the factory default")
+        return default
+
+    midi_channel = setting(
+        "MIDI_CHANNEL",
+        defaults.midi_channel,
+        lambda value: _is_plain_int(value) and 1 <= value <= 16,
+        "must be a whole number from 1 to 16",
+    )
+    tag_prefix = setting(
+        "TAG_PREFIX",
+        defaults.tag_prefix,
+        lambda value: isinstance(value, str) and value.strip() == value and value != "",
+        "must be non-empty text with no surrounding spaces",
+    )
+    double_press_seconds = setting(
+        "DOUBLE_PRESS_SECONDS",
+        defaults.double_press_seconds,
+        _is_valid_double_press_seconds,
+        "must be a number of seconds above 0 and at most 5",
+    )
+    send_sysex_values = setting(
+        "SEND_SYSEX_VALUES",
+        defaults.send_sysex_values,
+        lambda value: isinstance(value, bool),
+        "must be True or False",
+    )
+    sysex_manufacturer_id = setting(
+        "SYSEX_MANUFACTURER_ID",
+        defaults.sysex_manufacturer_id,
+        _is_midi_value,
+        "must be a number from 0x00 to 0x7F",
+    )
+    mx12_script_package = setting(
+        "MX12_SCRIPT_PACKAGE",
+        defaults.mx12_script_package,
+        # isidentifier() is True for text that is a valid Python name, which
+        # a Remote Script folder must be to be imported.
+        lambda value: isinstance(value, str) and value.isidentifier(),
+        "must be the MX12 script's folder name, e.g. 'Faderfox_MX12_Mixer'",
+    )
+
+    raw_sections = raw.get("SECTIONS", defaults.sections)
+    section_error = _validate_sections(raw_sections)
+    if section_error is None:
+        sections = tuple(
+            {"source": section["source"], "encoders": tuple(section["encoders"])}
+            for section in raw_sections
+        )
+    else:
+        errors.append(f"{section_error}; using the factory SECTIONS")
+        sections = defaults.sections
+
+    encoder_ccs = raw.get("ENCODER_CCS", defaults.encoder_ccs)
+    recall_trigger_cc = raw.get("RECALL_TRIGGER_CC", defaults.recall_trigger_cc)
+    cc_error = _validate_encoder_ccs(encoder_ccs)
+    if cc_error is None and not _is_midi_value(recall_trigger_cc):
+        cc_error = f"RECALL_TRIGGER_CC must be a number from 0 to 127 (got {_show(recall_trigger_cc)})"
+    if cc_error is None and recall_trigger_cc in encoder_ccs:
+        cc_error = f"RECALL_TRIGGER_CC ({recall_trigger_cc}) must not clash with ENCODER_CCS"
+    if cc_error is None:
+        encoder_ccs = tuple(encoder_ccs)
+    else:
+        errors.append(f"{cc_error}; using the factory ENCODER_CCS and RECALL_TRIGGER_CC")
+        encoder_ccs = defaults.encoder_ccs
+        recall_trigger_cc = defaults.recall_trigger_cc
+
+    short_names_raw = raw.get("SHORT_NAMES", {})
+    short_names: list[tuple[str, str]] = []
+    if not isinstance(short_names_raw, Mapping):
+        errors.append("SHORT_NAMES must be a dictionary of text to text; ignoring it")
+    else:
+        for key, value in short_names_raw.items():
+            if isinstance(key, str) and isinstance(value, str):
+                short_names.append((key, value))
+            else:
+                errors.append(f"SHORT_NAMES entry {_show(key)}: {_show(value)} must be text to text; ignoring it")
+
+    return (
+        E16Config(
+            midi_channel=midi_channel,
+            encoder_ccs=encoder_ccs,
+            sections=sections,
+            tag_prefix=tag_prefix,
+            short_names=tuple(short_names),
+            recall_trigger_cc=recall_trigger_cc,
+            double_press_seconds=float(double_press_seconds),
+            send_sysex_values=send_sysex_values,
+            sysex_manufacturer_id=sysex_manufacturer_id,
+            mx12_script_package=mx12_script_package,
+        ),
+        errors,
+    )
+
+
+def load_config() -> tuple[E16Config, list[str]]:
+    """Validate the settings at the top of this file. Never raises.
+
+    ``globals()`` is this module's own variables as a dict, so the constants
+    above are read by name exactly as the user edited them. Any unexpected
+    error falls back to the factory settings rather than stopping the script.
+    """
+    try:
+        return validate_config(globals())
+    except Exception as exc:
+        return DEFAULT_CONFIG, [f"Could not read config.py ({exc}); using factory settings"]
