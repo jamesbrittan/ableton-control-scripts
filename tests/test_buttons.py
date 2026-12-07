@@ -1,0 +1,172 @@
+"""Unit tests for Faderfox_MX12_Mixer.buttons."""
+
+import unittest
+
+import tests
+
+# Keep tests imported first so tests/__init__.py adds remote_scripts/ to
+# sys.path when `python3 -m unittest discover tests` runs from the repo root.
+assert tests
+
+from Faderfox_MX12_Mixer.buttons import ButtonRows  # noqa: E402
+from Faderfox_MX12_Mixer.columns import Columns  # noqa: E402
+from Faderfox_MX12_Mixer.config import DEFAULT_CONFIG  # noqa: E402
+
+
+class _StubTrack:
+    def __init__(self, name: str, *, mute: bool = False, is_grouped: bool = False):
+        self.name = name
+        self.mute = mute
+        self.is_grouped = is_grouped
+
+
+class _StubSongView:
+    def __init__(self, selected_track=None):
+        self.selected_track = selected_track
+
+
+class ButtonRowsTests(unittest.TestCase):
+    def _build_setup(self):
+        columns = Columns(DEFAULT_CONFIG.num_track_columns)
+        t1 = _StubTrack("Drums", mute=False)
+        t2 = _StubTrack("Bass", mute=True)
+        t3 = _StubTrack("Synth", mute=False)
+        main = _StubTrack("Main")
+        columns.update([t1, t2, t3], main)
+
+        sent_leds: dict[int, int] = {}
+        sent_history: list[tuple[int, int]] = []
+        logs: list[str] = []
+
+        def record_led(cc: int, value: int) -> None:
+            sent_leds[cc] = value
+            sent_history.append((cc, value))
+
+        rows = ButtonRows(
+            columns=columns,
+            config=DEFAULT_CONFIG,
+            send_led=record_led,
+            log=logs.append,
+        )
+        song_view = _StubSongView(selected_track=t1)
+        return (
+            columns,
+            rows,
+            (t1, t2, t3, main),
+            song_view,
+            sent_leds,
+            sent_history,
+            logs,
+        )
+
+    def test_mute_button_is_momentary_and_toggles_track_mute(self):
+        _, rows, (t1, _, _, _), _, _, _, logs = self._build_setup()
+
+        # Release (value 0) is ignored.
+        self.assertFalse(rows.on_mute_button(0, 0))
+        self.assertFalse(t1.mute)
+
+        # Press (value > 0) toggles mute on, then back off.
+        self.assertTrue(rows.on_mute_button(0, 127))
+        self.assertTrue(t1.mute)
+        self.assertFalse(rows.on_mute_button(0, 0))
+        self.assertTrue(t1.mute)
+        self.assertTrue(rows.on_mute_button(0, 64))
+        self.assertFalse(t1.mute)
+        self.assertEqual(logs, [])
+
+    def test_mute_led_is_on_when_unmuted_and_off_when_muted_or_empty(self):
+        _, rows, (t1, _, _, _), _, sent_leds, _, _ = self._build_setup()
+
+        rows.send_all_mute_leds()
+        # Column 1 (Drums) unmuted -> LED_ON; Column 2 (Bass) muted -> LED_OFF.
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.mute_button_ccs[0]], DEFAULT_CONFIG.led_on
+        )
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.mute_button_ccs[1]], DEFAULT_CONFIG.led_off
+        )
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.mute_button_ccs[2]], DEFAULT_CONFIG.led_on
+        )
+        # Empty Columns 4-11 -> LED_OFF.
+        for col_idx in range(3, DEFAULT_CONFIG.num_track_columns):
+            self.assertEqual(
+                sent_leds[DEFAULT_CONFIG.mute_button_ccs[col_idx]],
+                DEFAULT_CONFIG.led_off,
+            )
+
+        # External mute change on Column 1 updates its LED.
+        t1.mute = True
+        rows.send_mute_led(0)
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.mute_button_ccs[0]], DEFAULT_CONFIG.led_off
+        )
+
+    def test_select_button_sets_song_view_selected_track_and_ignores_release(self):
+        _, rows, (_, _, t3, main), song_view, _, _, logs = self._build_setup()
+
+        # Release ignored.
+        self.assertFalse(rows.on_select_button(2, 0, song_view))
+        self.assertIsNot(song_view.selected_track, t3)
+
+        # Button 3 (0-based index 2) selects Column 3.
+        self.assertTrue(rows.on_select_button(2, 127, song_view))
+        self.assertIs(song_view.selected_track, t3)
+
+        # Button 12 (0-based index 11) selects Main Track.
+        self.assertTrue(rows.on_select_button(11, 127, song_view))
+        self.assertIs(song_view.selected_track, main)
+        self.assertEqual(logs, [])
+
+    def test_select_leds_are_radio_style_and_all_off_outside_columns(self):
+        _, rows, (_, _, t3, main), _, sent_leds, _, _ = self._build_setup()
+
+        # Column 3 selected -> only LED 3 is lit.
+        rows.send_select_leds(t3)
+        for col_idx, cc in enumerate(DEFAULT_CONFIG.select_button_ccs):
+            expected = DEFAULT_CONFIG.led_on if col_idx == 2 else DEFAULT_CONFIG.led_off
+            self.assertEqual(sent_leds[cc], expected)
+
+        # Main Track selected -> only LED 12 (index 11) is lit.
+        rows.send_select_leds(main)
+        for col_idx, cc in enumerate(DEFAULT_CONFIG.select_button_ccs):
+            expected = (
+                DEFAULT_CONFIG.led_on if col_idx == 11 else DEFAULT_CONFIG.led_off
+            )
+            self.assertEqual(sent_leds[cc], expected)
+
+        # Return track or group child (not in any Column) -> all 12 LEDs off.
+        return_track = _StubTrack("A-Reverb")
+        rows.send_select_leds(return_track)
+        for cc in DEFAULT_CONFIG.select_button_ccs:
+            self.assertEqual(sent_leds[cc], DEFAULT_CONFIG.led_off)
+
+    def test_empty_column_press_does_nothing(self):
+        _, rows, (t1, _, _, _), song_view, _, _, logs = self._build_setup()
+
+        # Column 6 (index 5) has no track.
+        self.assertFalse(rows.on_mute_button(5, 127))
+        self.assertFalse(rows.on_select_button(5, 127, song_view))
+        self.assertIs(song_view.selected_track, t1)
+        self.assertEqual(logs, [])
+
+    def test_send_all_leds_sends_both_rows(self):
+        _, rows, (t1, _, _, _), _, sent_leds, sent_history, _ = self._build_setup()
+
+        rows.send_all_leds(t1)
+        # 11 Mute Row LEDs + 12 Select Row LEDs = 23 LED messages.
+        self.assertEqual(len(sent_history), 23)
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.mute_button_ccs[0]], DEFAULT_CONFIG.led_on
+        )
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.select_button_ccs[0]], DEFAULT_CONFIG.led_on
+        )
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.select_button_ccs[1]], DEFAULT_CONFIG.led_off
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
