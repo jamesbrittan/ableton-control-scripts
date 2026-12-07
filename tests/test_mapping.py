@@ -299,5 +299,48 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
                 self.assertEqual(encoders[enc_num].sent_values, [(0, True)])
 
 
+
+class _UnreadableParam:
+    """A macro Live deleted mid-refresh: reading its name raises."""
+
+    @property
+    def name(self) -> str:
+        raise RuntimeError("parameter was deleted")
+
+
+class _FailingEncoder(_StubEncoder):
+    def connect_to(self, param) -> None:
+        raise RuntimeError("connect failed")
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_unreadable_macro_is_skipped_and_the_rest_still_map(self):
+        rack = _StubDevice(
+            "Rack",
+            can_have_chains=True,
+            macros=(_UnreadableParam(), _StubParam("!HPF")),
+        )
+        track = _StubTrack("Bass", devices=(rack,))
+        candidates = collect_tagged_candidates(track, "!")
+        self.assertEqual([tag.name for _, tag in candidates], ["HPF"])
+
+    def test_one_failing_encoder_is_reported_and_others_still_update(self):
+        hpf = _StubParam("!HPF")
+        lpf = _StubParam("!LPF")
+        track = _StubTrack(
+            "Bass",
+            devices=(_StubDevice("Rack", can_have_chains=True, macros=(hpf, lpf)),),
+        )
+        plan = build_encoder_plan(DEFAULT_CONFIG.sections, track, None, "!")
+        encoders = {n: _StubEncoder() for n in range(1, 17)}
+        encoders[1] = _FailingEncoder()
+
+        problems = apply_encoder_plan(encoders, plan)
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Encoder 1", problems[0])
+        self.assertEqual(encoders[1].sent_values[-1][0], 0)  # blanked instead
+        self.assertIs(encoders[2].connected_param, lpf)
+
 if __name__ == "__main__":
     unittest.main()

@@ -20,11 +20,29 @@ from .tags import Tag, assign_sections, parse_tag
 def _is_valid_obj(obj: Any) -> bool:
     """Return True when a Live (or stub) object exists and is still alive.
 
-    In Live's Boost.Python API, a deleted object is not ``None`` by identity
-    (``is not None``) yet compares equal to ``None`` (``obj == None``).
-    Checking ``obj != None`` matches ``ableton.v2.base.liveobj_valid``.
+    Mirrors ``ableton.v2.base.liveobj_valid`` (``return obj != None`` in
+    ``ableton/v2/base/live_api_utils.py``, decompiled Live 12 scripts): a
+    deleted Live object is still a Python object but compares equal to None.
     """
-    return obj != None  # noqa: E711
+    try:
+        return obj != None  # noqa: E711 (deliberate: see docstring)
+    except Exception:
+        return False
+
+
+def _read(obj: Any, attribute: str, default: Any = None) -> Any:
+    """Read ``obj.attribute``, returning ``default`` if it's missing or unreadable.
+
+    Live raises (not just AttributeError) when reading from an object that was
+    deleted mid-refresh, so one bad object is skipped instead of stopping the
+    whole refresh.
+    """
+    try:
+        value = getattr(obj, attribute, default)
+    except Exception:
+        return default
+    # Live returns None for some empty lists; treat that as the default too.
+    return default if value is None else value
 
 
 def _is_plain_int(value: Any) -> bool:
@@ -40,12 +58,14 @@ def _visible_rack_macros(rack: Any) -> Sequence[Any]:
     tells us how many macros are currently visible so hidden macros and trailing
     parameters such as Chain Selector are ignored.
     """
-    parameters = tuple(getattr(rack, "parameters", ()) or ())
+    parameters = tuple(_read(rack, "parameters", ()))
     if len(parameters) <= 1:
         return ()
 
-    visible_count = getattr(rack, "visible_macro_count", None)
+    visible_count = _read(rack, "visible_macro_count")
     if _is_plain_int(visible_count) and visible_count >= 0:
+        # Slice from index 1 (skipping Device On) up to, not including,
+        # 1 + visible_count: exactly the visible macros.
         return parameters[1 : 1 + visible_count]
     return parameters[1:]
 
@@ -59,31 +79,29 @@ def _walk_devices(devices: Sequence[Any], prefix: str) -> Iterator[tuple[Any, Ta
     3. then each chain in order, recursing into that chain's devices.
     """
     for device in devices:
-        if not _is_valid_obj(device) or not getattr(device, "can_have_chains", False):
+        if not _is_valid_obj(device) or not _read(device, "can_have_chains", False):
             continue
 
         for param in _visible_rack_macros(device):
             if not _is_valid_obj(param):
                 continue
-            tag = parse_tag(getattr(param, "name", "") or "", prefix)
+            name = _read(param, "name", "")
+            tag = parse_tag(name, prefix) if isinstance(name, str) else None
             if tag is not None:
                 yield (param, tag)
 
-        chains = getattr(device, "chains", ()) or ()
-        for chain in chains:
+        for chain in _read(device, "chains", ()):
             if not _is_valid_obj(chain):
                 continue
-            chain_devices = getattr(chain, "devices", ()) or ()
-            # Forward every yielded candidate from the nested chain devices.
-            yield from _walk_devices(chain_devices, prefix)
+            # ``yield from`` passes on every candidate the nested walk yields.
+            yield from _walk_devices(_read(chain, "devices", ()), prefix)
 
 
 def collect_tagged_candidates(track: Any, prefix: str) -> list[tuple[Any, Tag]]:
     """Collect ``(parameter, Tag)`` candidates from all Racks on ``track``."""
     if not _is_valid_obj(track):
         return []
-    devices = getattr(track, "devices", ()) or ()
-    return list(_walk_devices(devices, prefix))
+    return list(_walk_devices(_read(track, "devices", ()), prefix))
 
 
 def _collect_send_encoders(sections: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -91,7 +109,7 @@ def _collect_send_encoders(sections: Sequence[Mapping[str, Any]]) -> list[int]:
     encoders: set[int] = set()
     for section in sections:
         if section.get("source") == SOURCE_SELECTED_SENDS:
-            encoders.update(int(enc) for enc in section.get("encoders", ()))
+            encoders.update(section.get("encoders", ()))
     return sorted(encoders)
 
 
@@ -147,12 +165,8 @@ def build_encoder_plan(
 
     # Map Sends A-D on the Selected Track (the Main Track has no sends).
     if _is_valid_obj(selected_track) and not selected_is_main:
-        mixer_device = getattr(selected_track, "mixer_device", None)
-        sends = (
-            tuple(getattr(mixer_device, "sends", ()) or ())
-            if _is_valid_obj(mixer_device)
-            else ()
-        )
+        mixer_device = _read(selected_track, "mixer_device")
+        sends = tuple(_read(mixer_device, "sends", ())) if _is_valid_obj(mixer_device) else ()
         for send_idx, encoder_num in enumerate(_collect_send_encoders(sections)):
             if send_idx < len(sends) and _is_valid_obj(sends[send_idx]):
                 parameters[encoder_num] = sends[send_idx]
@@ -163,22 +177,34 @@ def build_encoder_plan(
 def apply_encoder_plan(
     encoders: Mapping[int, Any],
     plan: MappingPlan,
-) -> None:
+) -> list[str]:
     """Connect mapped encoders to their parameters and blank every other encoder.
 
     Unmapped encoders have their parameter released and are sent CC value 0 so
-    their E16 LED ring reads zero.
+    their E16 LED ring reads zero. An encoder that fails is blanked and
+    reported, and the other encoders are still updated.
+
+    Returns:
+        A message for each encoder that failed (empty when all succeeded).
     """
+    problems: list[str] = []
     for encoder_num in range(1, NUM_ENCODERS + 1):
         encoder = encoders.get(encoder_num)
         if encoder is None:
             continue
 
         parameter = plan.parameters.get(encoder_num)
-        if _is_valid_obj(parameter):
-            encoder.connect_to(parameter)
-        else:
+        try:
+            if _is_valid_obj(parameter):
+                encoder.connect_to(parameter)
+                continue
+        except Exception as exc:
+            problems.append(f"Encoder {encoder_num} could not be mapped: {exc}")
+        try:
             encoder.release_parameter()
-            # force=True ensures CC 0 is sent even when the encoder is not
-            # forwarded and regardless of its send cache (see ADR 0002).
+            # force=True sends CC 0 even when the encoder isn't forwarded and
+            # whatever value it last sent (see docs/adr/0002).
             encoder.send_value(0, force=True)
+        except Exception as exc:
+            problems.append(f"Encoder {encoder_num} could not be blanked: {exc}")
+    return problems
