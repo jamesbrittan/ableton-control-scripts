@@ -10,7 +10,7 @@ lightweight stub tracks, devices, parameters and encoders outside Live.
 """
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from .config import NUM_ENCODERS, SOURCE_SELECTED_SENDS
@@ -133,10 +133,23 @@ def _collect_send_encoders(sections: Sequence[Mapping[str, Any]]) -> list[int]:
 
 @dataclass(frozen=True)
 class MappingPlan:
-    """Resolved parameter assignments for E16 encoders 1-16 on one refresh."""
+    """Resolved parameter assignments for E16 encoders 1-16 on one refresh.
+
+    Attributes:
+        parameters: 1-based encoder number -> Live parameter object.
+        warnings: Human-readable warnings from ``assign_sections``.
+        source_names: 1-based encoder number -> raw text before Label
+            abbreviation (``tag_name`` for Tagged Parameters, return track name
+            for send encoders).
+        selected_is_main: True when the Selected Track is the Main Track.
+    """
 
     parameters: Mapping[int, Any]
     warnings: tuple[str, ...]
+    # field(default_factory=dict) creates a fresh empty dict per instance
+    # (Python dataclasses forbid mutable defaults like ``= {}``).
+    source_names: Mapping[int, str] = field(default_factory=dict)
+    selected_is_main: bool = False
 
 
 def build_encoder_plan(
@@ -144,6 +157,7 @@ def build_encoder_plan(
     selected_track: Any,
     main_track: Any,
     tag_prefix: str,
+    return_tracks: Sequence[Any] = (),
 ) -> MappingPlan:
     """Resolve which Live parameter each E16 encoder (1-16) should control.
 
@@ -152,10 +166,13 @@ def build_encoder_plan(
         selected_track: Live's current ``song.view.selected_track`` (or None).
         main_track: Live's ``song.master_track`` (or None).
         tag_prefix: Prefix identifying Tagged Parameters (default ``"!"``).
+        return_tracks: Live's ``song.return_tracks`` sequence, used to supply
+            raw return track names for send encoder Labels.
 
     Returns:
         A :class:`MappingPlan` mapping assigned 1-based encoder numbers to
-        their target parameter, plus any warnings from ``assign_sections``.
+        their target parameter and raw source name, plus any warnings from
+        ``assign_sections``.
     """
     # Use ``==`` rather than ``is`` because Live's Boost.Python API can return
     # distinct Python wrapper objects referring to the same underlying Track.
@@ -172,15 +189,24 @@ def build_encoder_plan(
     )
     main_candidates = collect_tagged_candidates(main_track, tag_prefix)
 
+    # Carry (param, tag.name) as each candidate's key so assign_sections
+    # preserves both the target parameter and its parsed tag_name together.
     assignments, warnings = assign_sections(
         sections=sections,
-        selected_candidates=selected_candidates,
-        main_candidates=main_candidates,
+        selected_candidates=[
+            ((param, tag.name), tag) for param, tag in selected_candidates
+        ],
+        main_candidates=[((param, tag.name), tag) for param, tag in main_candidates],
         selected_is_main=selected_is_main,
         tag_prefix=tag_prefix,
     )
 
-    parameters: dict[int, Any] = dict(assignments)
+    parameters: dict[int, Any] = {}
+    source_names: dict[int, str] = {}
+    for encoder_num, assigned in assignments.items():
+        param, tag_name = assigned
+        parameters[encoder_num] = param
+        source_names[encoder_num] = tag_name
 
     # Map Sends A-D on the Selected Track (the Main Track has no sends).
     if is_valid_obj(selected_track) and not selected_is_main:
@@ -189,8 +215,20 @@ def build_encoder_plan(
         for send_idx, encoder_num in enumerate(_collect_send_encoders(sections)):
             if send_idx < len(sends) and is_valid_obj(sends[send_idx]):
                 parameters[encoder_num] = sends[send_idx]
+                if send_idx < len(return_tracks) and is_valid_obj(
+                    return_tracks[send_idx]
+                ):
+                    return_name = read_attr(return_tracks[send_idx], "name", "")
+                    source_names[encoder_num] = (
+                        return_name if isinstance(return_name, str) else ""
+                    )
 
-    return MappingPlan(parameters=parameters, warnings=tuple(warnings))
+    return MappingPlan(
+        parameters=parameters,
+        warnings=tuple(warnings),
+        source_names=source_names,
+        selected_is_main=selected_is_main,
+    )
 
 
 def apply_encoder_plan(

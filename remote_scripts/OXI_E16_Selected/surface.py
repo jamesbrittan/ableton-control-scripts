@@ -3,20 +3,23 @@
 Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Creates 16 absolute CC encoders with
 Live-native parameter mapping and feedback, watches Live's Song, Selected Track
-and Main Track via ``StructureWatcher``, and refreshes assignments in a single
-batched tick whenever relevant structure changes.
+and Main Track via ``StructureWatcher``, sends OLED Labels, Title and optional
+14-bit Values over SysEx via ``E16Display``, and responds to incoming ``04``
+Hello messages with a full refresh and resend.
 """
 
 import traceback
 
 import Live
-from ableton.v2.base import task
+from ableton.v2.base import has_event, listens, listens_group, liveobj_valid, task
 from ableton.v2.control_surface import MIDI_CC_TYPE, SimpleControlSurface
-from ableton.v2.control_surface.elements import EncoderElement
+from ableton.v2.control_surface.elements import EncoderElement, SysexElement
 
 from .config import DEFAULT_CONFIG, load_config
+from .display import E16Display
 from .log_once import OnceLogger
-from .mapping import apply_encoder_plan, build_encoder_plan
+from .mapping import apply_encoder_plan, build_encoder_plan, read_items
+from .sysex import SYSEX_START, MessageKind
 from .watch import StructureWatcher
 
 
@@ -30,7 +33,10 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         self._log = OnceLogger(self._c_instance.log_message)
         self._config = DEFAULT_CONFIG
         self._encoders: dict[int, EncoderElement] = {}
+        self._sysex_element: SysexElement | None = None
+        self._display: E16Display | None = None
         self._refresh_task = None
+        self._force_resend = False
         self._watcher: StructureWatcher | None = None
 
         try:
@@ -44,6 +50,14 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             # and batches MIDI map rebuilds (docs/adr/0002).
             with self.component_guard():
                 self._create_encoders()
+                self._display = E16Display(
+                    send_midi=self._send_midi,
+                    short_names=self._config.short_names_dict(),
+                    manufacturer_id=self._config.sysex_manufacturer_id,
+                    send_sysex_values=self._config.send_sysex_values,
+                    log=self._log,
+                )
+                self._create_sysex_element()
                 # A task that runs refresh() once, then stops. kill() parks it
                 # until a listener calls restart(); several restarts in one
                 # tick still refresh only once, on the next tick, outside any
@@ -57,7 +71,8 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 )
 
             self._log("Started.")
-            self.refresh()
+            # Script start always sends all 16 Labels and the Title.
+            self.refresh(force_resend=True)
         except Exception:  # Never raise into Live.
             self._log(f"Could not start:\n{traceback.format_exc()}")
 
@@ -75,26 +90,115 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 name=f"E16_Encoder_{encoder_num}",
             )
 
-    def schedule_refresh(self) -> None:
+    def _create_sysex_element(self) -> None:
+        """Create the incoming SysEx listener for our manufacturer ID.
+
+        Using SysexElement with sysex_identifier=(0xF0, mfr_id) routes incoming
+        SysEx through SimpleControlSurface's forwarding registry and suppresses
+        Live's "Got unknown sysex message" log warnings (docs/adr/0002).
+        """
+        self._sysex_element = SysexElement(
+            sysex_identifier=(SYSEX_START, self._config.sysex_manufacturer_id),
+            name="E16_SysEx",
+        )
+        # @listens turns _on_sysex_value into an ableton.v2 slot descriptor;
+        # assigning .subject attaches the listener and EventObject disconnects
+        # it automatically when the script unloads.
+        self._on_sysex_value.subject = self._sysex_element
+
+    def _rebind_value_listeners(self, parameters) -> None:
+        """Watch mapped parameter values when ``SEND_SYSEX_VALUES`` is enabled."""
+        if not self._config.send_sysex_values:
+            return
+        subjects = []
+        identifiers = []
+        # sorted() visits encoder numbers in ascending order (1-16).
+        for encoder_num, parameter in sorted(parameters.items()):
+            try:
+                if liveobj_valid(parameter) and has_event(parameter, "value"):
+                    subjects.append(parameter)
+                    identifiers.append((encoder_num, parameter))
+            except Exception as exc:  # Skip a deleted/unreadable parameter.
+                self._log(
+                    f"Could not inspect value listener for encoder {encoder_num}: {exc}"
+                )
+        try:
+            # replace_subjects disconnects every old parameter listener first,
+            # then passes each (encoder_num, parameter) tuple to the callback.
+            self._on_mapped_parameter_value_changed.replace_subjects(
+                subjects, identifiers=identifiers
+            )
+        except Exception as exc:  # Never raise into Live.
+            self._log(f"Could not bind SysEx parameter value listeners: {exc}")
+
+    def schedule_refresh(self, *, force_resend: bool = False) -> None:
         """Schedule one batched refresh on Live's next tick."""
+        if force_resend:
+            # Sticky flag: if a normal listener also calls schedule_refresh()
+            # in the same tick, the full resend is preserved.
+            self._force_resend = True
         if self._refresh_task is not None:
-            self._refresh_task.restart()
+            try:
+                self._refresh_task.restart()
+            except Exception as exc:  # Never raise into Live.
+                self._log(f"Could not schedule refresh: {exc}")
 
     def refresh_state(self) -> None:
-        """Re-sync mappings and listeners when Live reloads or MIDI ports change."""
+        """Re-sync mappings, listeners and SysEx on Set load or MIDI port change."""
         try:
             super().refresh_state()
-            self.schedule_refresh()
+            self.schedule_refresh(force_resend=True)
         except Exception:  # Never raise into Live.
             self._log(
                 f"Unexpected error during refresh_state:\n{traceback.format_exc()}"
             )
 
-    def refresh(self) -> None:
-        """Rebuild listeners and encoder-to-parameter bindings for Live's state."""
+    @listens("value")
+    def _on_sysex_value(self, payload) -> None:
+        """Handle incoming E16 SysEx messages (currently ``04`` Hello)."""
+        if self._display is None:
+            return
         try:
+            message = self._display.decode_incoming_sysex(payload)
+            if message is not None and message.kind is MessageKind.HELLO:
+                # Defer full refresh + resend onto Live's next tick so the
+                # listener never mutates Live state directly.
+                self.schedule_refresh(force_resend=True)
+        except Exception:  # Never raise into Live.
+            self._log(
+                f"Unexpected error handling incoming SysEx:\n{traceback.format_exc()}"
+            )
+
+    # @listens_group manages a dynamic SlotGroup of parameter value listeners;
+    # EventObject disconnects all of them automatically when the script unloads.
+    @listens_group("value")
+    def _on_mapped_parameter_value_changed(self, binding) -> None:
+        """Send a ``02`` Value SysEx update when a mapped parameter moves.
+
+        Live's DeviceParameter.value notification passes no value argument, so
+        only our ``(encoder_num, parameter)`` identifier arrives here. This
+        listener only reads parameter state and sends SysEx MIDI.
+        """
+        if self._display is None or not self._config.send_sysex_values:
+            return
+        try:
+            encoder_num, parameter = binding
+            self._display.send_parameter_value(encoder_num, parameter)
+        except Exception:  # Never raise into Live.
+            self._log(
+                f"Unexpected error sending SysEx parameter value:\n"
+                f"{traceback.format_exc()}"
+            )
+
+    def refresh(self, *, force_resend: bool = False) -> None:
+        """Rebuild listeners, encoder bindings and OLED Labels/Title."""
+        try:
+            force = force_resend or self._force_resend
+            self._force_resend = False
+
             selected_track = self.song.view.selected_track
             main_track = self.song.master_track
+            return_tracks = read_items(self.song, "return_tracks")
 
             if self._watcher is not None:
                 self._watcher.rebuild(selected_track, main_track)
@@ -104,6 +208,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 selected_track=selected_track,
                 main_track=main_track,
                 tag_prefix=self._config.tag_prefix,
+                return_tracks=return_tracks,
             )
             for warning in plan.warnings:
                 self._log(warning)
@@ -112,8 +217,12 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             # component_guard() produces a single MIDI map rebuild.
             with self.component_guard():
                 problems = apply_encoder_plan(self._encoders, plan)
+                self._rebind_value_listeners(plan.parameters)
             for problem in problems:
                 self._log(problem)
+
+            if self._display is not None:
+                self._display.refresh(plan, selected_track, force=force)
         except Exception:  # Never raise into Live.
             self._log(f"Unexpected error during refresh:\n{traceback.format_exc()}")
 
