@@ -342,5 +342,27 @@ class RobustnessTests(unittest.TestCase):
         self.assertEqual(encoders[1].sent_values[-1][0], 0)  # blanked instead
         self.assertIs(encoders[2].connected_param, lpf)
 
+
+class _BrokenList:
+    """A Live list that can be read but not looped over."""
+
+    def __iter__(self):
+        raise RuntimeError("list changed while reading")
+
+
+class UnloopableListTests(unittest.TestCase):
+    def test_lists_that_cannot_be_looped_over_are_skipped(self):
+        good_rack = _StubDevice("Good", can_have_chains=True, macros=(_StubParam("!HPF"),))
+        bad_rack = _StubDevice("Bad", can_have_chains=True)
+        bad_rack.parameters = _BrokenList()
+        bad_rack.chains = 7  # not a list at all
+        track = _StubTrack("Bass", devices=(bad_rack, good_rack))
+        self.assertEqual(
+            [tag.name for _, tag in collect_tagged_candidates(track, "!")], ["HPF"]
+        )
+        odd_track = _StubTrack("Odd")
+        odd_track.devices = 5
+        self.assertEqual(collect_tagged_candidates(odd_track, "!"), [])
+
 if __name__ == "__main__":
     unittest.main()

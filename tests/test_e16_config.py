@@ -199,5 +199,16 @@ class LogOnceCopyTests(unittest.TestCase):
         e16 = (_REMOTE_SCRIPTS / "OXI_E16_Selected" / "log_once.py").read_text()
         self.assertEqual(mx12.replace("Faderfox_MX12_Mixer", "OXI_E16_Selected"), e16)
 
+
+class HugeValueTests(unittest.TestCase):
+    def test_a_huge_number_falls_back_alone_and_the_message_stays_short(self):
+        # Python 3.11 refuses to turn an int of 4,300+ digits into text, so
+        # even writing the error message must not raise.
+        cfg, errors = validate_config({"DOUBLE_PRESS_SECONDS": 10**5000, "MIDI_CHANNEL": 5})
+        self.assertEqual(cfg.midi_channel, 5)
+        self.assertEqual(cfg.double_press_seconds, 0.4)
+        self.assertEqual(len(errors), 1)
+        self.assertLess(len(errors[0]), 200)
+
 if __name__ == "__main__":
     unittest.main()

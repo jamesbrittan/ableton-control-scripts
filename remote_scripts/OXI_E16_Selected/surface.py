@@ -101,10 +101,11 @@ class OXIE16SelectedSurface(SimpleControlSurface):
     def disconnect(self) -> None:
         """Release all mapped parameters cleanly before Live unloads the script."""
         try:
-            for encoder in self._encoders.values():
-                encoder.release_parameter()
+            for encoder_num, encoder in self._encoders.items():
+                try:
+                    encoder.release_parameter()
+                except Exception:  # Keep releasing the others.
+                    self._log(f"Encoder {encoder_num} could not be released on disconnect")
             self._log("Disconnected.")
-        except Exception:  # Never raise into Live.
-            self._log(f"Unexpected error during disconnect:\n{traceback.format_exc()}")
         finally:
             super().disconnect()

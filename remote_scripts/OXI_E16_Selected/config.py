@@ -115,6 +115,19 @@ class E16Config:
 DEFAULT_CONFIG = E16Config()
 
 
+def _show(value: Any) -> str:
+    """Return a short, safe description of a user-supplied value for Log.txt.
+
+    ``repr()`` can itself raise (Python 3.11 refuses to turn an int of more
+    than 4,300 digits into text) and can be enormous, so cap it.
+    """
+    try:
+        text = repr(value)
+    except Exception:
+        return f"<a very large {type(value).__name__}>"
+    return text if len(text) <= 40 else f"{text[:37]}..."
+
+
 def _is_plain_int(value: Any) -> bool:
     """Return True for an int that is not a bool (bool subclasses int in Python)."""
     return isinstance(value, int) and not isinstance(value, bool)
@@ -151,9 +164,9 @@ def _validate_encoder_ccs(values: Any) -> str | None:
         return f"ENCODER_CCS must contain {NUM_ENCODERS} CC numbers (got {len(values)})"
     for item in values:
         if not _is_midi_value(item):
-            # ``!r`` shows the value as Python would write it, e.g. '5' for a
-            # string versus 5 for a number.
-            return f"ENCODER_CCS contains invalid CC value {item!r} (must be 0-127)"
+            # _show() writes the value as Python would (e.g. '5' for text
+            # versus 5 for a number), safely and kept short.
+            return f"ENCODER_CCS contains invalid CC value {_show(item)} (must be 0-127)"
     # A set keeps one copy of each number, so a shorter set means a duplicate.
     if len(set(values)) != len(values):
         return "ENCODER_CCS contains duplicate CC numbers"
@@ -179,7 +192,7 @@ def _validate_sections(raw_sections: Any) -> str | None:
         # and an unhashable value such as a list would raise TypeError.
         if not (isinstance(source, str) and source in VALID_SECTION_SOURCES):
             return (
-                f"SECTIONS[{idx}] has unknown source {source!r} "
+                f"SECTIONS[{idx}] has unknown source {_show(source)} "
                 f"(expected one of {sorted(VALID_SECTION_SOURCES)})"
             )
         encoders = section.get("encoders")
@@ -187,7 +200,7 @@ def _validate_sections(raw_sections: Any) -> str | None:
             return f"SECTIONS[{idx}] 'encoders' must be a list of up to 16 numbers 1-16"
         for encoder in encoders:
             if not (_is_plain_int(encoder) and 1 <= encoder <= NUM_ENCODERS):
-                return f"SECTIONS[{idx}] has invalid encoder number {encoder!r} (must be 1-16)"
+                return f"SECTIONS[{idx}] has invalid encoder number {_show(encoder)} (must be 1-16)"
             if encoder in seen_encoders:
                 return f"Encoder {encoder} appears in more than one section"
             seen_encoders.add(encoder)
@@ -215,7 +228,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         value = raw.get(name, default)
         if is_valid(value):
             return value
-        errors.append(f"{name} {rule} (got {value!r}); using the factory default")
+        errors.append(f"{name} {rule} (got {_show(value)}); using the factory default")
         return default
 
     midi_channel = setting(
@@ -272,7 +285,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
     recall_trigger_cc = raw.get("RECALL_TRIGGER_CC", defaults.recall_trigger_cc)
     cc_error = _validate_encoder_ccs(encoder_ccs)
     if cc_error is None and not _is_midi_value(recall_trigger_cc):
-        cc_error = f"RECALL_TRIGGER_CC must be a number from 0 to 127 (got {recall_trigger_cc!r})"
+        cc_error = f"RECALL_TRIGGER_CC must be a number from 0 to 127 (got {_show(recall_trigger_cc)})"
     if cc_error is None and recall_trigger_cc in encoder_ccs:
         cc_error = f"RECALL_TRIGGER_CC ({recall_trigger_cc}) must not clash with ENCODER_CCS"
     if cc_error is None:
@@ -291,7 +304,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             if isinstance(key, str) and isinstance(value, str):
                 short_names.append((key, value))
             else:
-                errors.append(f"SHORT_NAMES entry {key!r}: {value!r} must be text to text; ignoring it")
+                errors.append(f"SHORT_NAMES entry {_show(key)}: {_show(value)} must be text to text; ignoring it")
 
     return (
         E16Config(

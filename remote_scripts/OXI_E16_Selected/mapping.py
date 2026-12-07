@@ -45,6 +45,18 @@ def _read(obj: Any, attribute: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
+def _read_items(obj: Any, attribute: str) -> tuple[Any, ...]:
+    """Read a list-like attribute (devices, chains, parameters, sends) as a tuple.
+
+    Returns ``()`` if reading *or looping over* it fails, so one bad object
+    is skipped instead of stopping the whole refresh.
+    """
+    try:
+        return tuple(getattr(obj, attribute, None) or ())
+    except Exception:
+        return ()
+
+
 def _is_plain_int(value: Any) -> bool:
     """Return True for an int that is not a bool (bool subclasses int in Python)."""
     return isinstance(value, int) and not isinstance(value, bool)
@@ -58,7 +70,7 @@ def _visible_rack_macros(rack: Any) -> Sequence[Any]:
     tells us how many macros are currently visible so hidden macros and trailing
     parameters such as Chain Selector are ignored.
     """
-    parameters = tuple(_read(rack, "parameters", ()))
+    parameters = _read_items(rack, "parameters")
     if len(parameters) <= 1:
         return ()
 
@@ -90,18 +102,18 @@ def _walk_devices(devices: Sequence[Any], prefix: str) -> Iterator[tuple[Any, Ta
             if tag is not None:
                 yield (param, tag)
 
-        for chain in _read(device, "chains", ()):
+        for chain in _read_items(device, "chains"):
             if not _is_valid_obj(chain):
                 continue
             # ``yield from`` passes on every candidate the nested walk yields.
-            yield from _walk_devices(_read(chain, "devices", ()), prefix)
+            yield from _walk_devices(_read_items(chain, "devices"), prefix)
 
 
 def collect_tagged_candidates(track: Any, prefix: str) -> list[tuple[Any, Tag]]:
     """Collect ``(parameter, Tag)`` candidates from all Racks on ``track``."""
     if not _is_valid_obj(track):
         return []
-    return list(_walk_devices(_read(track, "devices", ()), prefix))
+    return list(_walk_devices(_read_items(track, "devices"), prefix))
 
 
 def _collect_send_encoders(sections: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -166,7 +178,7 @@ def build_encoder_plan(
     # Map Sends A-D on the Selected Track (the Main Track has no sends).
     if _is_valid_obj(selected_track) and not selected_is_main:
         mixer_device = _read(selected_track, "mixer_device")
-        sends = tuple(_read(mixer_device, "sends", ())) if _is_valid_obj(mixer_device) else ()
+        sends = _read_items(mixer_device, "sends") if _is_valid_obj(mixer_device) else ()
         for send_idx, encoder_num in enumerate(_collect_send_encoders(sections)):
             if send_idx < len(sends) and _is_valid_obj(sends[send_idx]):
                 parameters[encoder_num] = sends[send_idx]
