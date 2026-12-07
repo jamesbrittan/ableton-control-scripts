@@ -45,6 +45,8 @@ class DoublePressDetector:
         starts a new sequence as ``"first"``.
         """
         now = self._clock()
+        # Python chained comparison checks both bounds at once; the 0 <= lower
+        # bound ensures a clock that goes backwards counts as a fresh first press.
         if (
             self._last_press_time is not None
             and 0 <= (now - self._last_press_time) <= self._window_seconds

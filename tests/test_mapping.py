@@ -250,6 +250,25 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
 
         self.assertEqual(plan.parameters, {9: p_glue})
 
+    def test_warnings_use_the_configured_tag_prefix(self):
+        rack = _StubDevice(
+            "Rack",
+            can_have_chains=True,
+            macros=(_StubParam("@9 Glue"),),
+            visible_macro_count=1,
+        )
+        track = _StubTrack("Bass", devices=(rack,))
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=track,
+            main_track=None,
+            tag_prefix="@",
+        )
+
+        self.assertEqual(len(plan.warnings), 1)
+        self.assertIn("'@9 Glue'", plan.warnings[0])
+
     def test_empty_track_produces_empty_plan_without_errors(self):
         empty_track = _StubTrack("Empty", devices=(), sends=())
         main_track = _StubTrack("Main", devices=(), sends=())

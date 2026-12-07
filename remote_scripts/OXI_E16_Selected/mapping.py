@@ -171,6 +171,7 @@ def build_encoder_plan(
         selected_candidates=selected_candidates,
         main_candidates=main_candidates,
         selected_is_main=selected_is_main,
+        tag_prefix=tag_prefix,
     )
 
     parameters: dict[int, Any] = dict(assignments)
