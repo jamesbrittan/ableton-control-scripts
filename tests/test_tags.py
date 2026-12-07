@@ -136,6 +136,23 @@ class AssignSectionsTests(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("overflow", warnings[0].lower())
 
+    def test_warnings_show_tags_with_the_real_prefix(self):
+        selected = [
+            ("wrong_sec", parse_tag("@9 Glue", "@")),
+            ("bare", parse_tag("@9", "@")),
+        ]
+        main = [(f"m{i}", parse_tag(f"@M{i}", "@")) for i in range(1, 6)]
+
+        _, warnings = assign_sections(
+            DEFAULT_SECTIONS, selected, main, selected_is_main=False, tag_prefix="@"
+        )
+
+        self.assertEqual(len(warnings), 3)
+        self.assertIn("'@9 Glue'", warnings[0])
+        self.assertIn("'@9'", warnings[1])
+        self.assertIn("'@M5'", warnings[2])
+        self.assertFalse(any("#" in warning for warning in warnings))
+
     def test_main_track_selected_leaves_selected_section_empty(self):
         # Even if the caller passes the Main Track's candidates as selected,
         # selected_is_main=True ignores them so Main tags only land in 9-12.

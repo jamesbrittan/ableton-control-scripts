@@ -377,7 +377,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 - [ ] Controls not moved since Live started are left alone.
 - [ ] Automated volumes are left alone, and their automation isn't disabled.
 - [ ] Calling `hardware_recall()` from another package (`importlib.import_module("Faderfox_MX12_Mixer").hardware_recall()`) works while the script is loaded and returns `None` after it is removed from its slot.
-- [ ] `DOUBLE_PRESS_SECONDS` is validated (a positive number) before the `DoublePressDetector` is created; an invalid value logs one clear message and falls back to `0.4`.
+- [ ] `DOUBLE_PRESS_SECONDS` is validated (a number of seconds above 0 and at most 5) before the `DoublePressDetector` is created; an invalid value logs one clear message and falls back to `0.4`.
 
 **Depends on:** T5, T7.
 
@@ -500,7 +500,7 @@ Validate the config at start: each encoder appears in at most one section, and t
 - [ ] A double press runs Hardware Recall on the MX12 and shows `Recalled <n>`.
 - [ ] With the MX12 script removed from its slot, a double press shows `No MX12` and nothing is raised into Live.
 - [ ] The same behaviour through `F0 7D 05 F7`.
-- [ ] `DOUBLE_PRESS_SECONDS` is validated (a positive number) before the `DoublePressDetector` is created; an invalid value logs one clear message and falls back to `0.4`.
+- [ ] `DOUBLE_PRESS_SECONDS` is validated (a number of seconds above 0 and at most 5) before the `DoublePressDetector` is created; an invalid value logs one clear message and falls back to `0.4`.
 
 **Depends on:** T9, T12.
 

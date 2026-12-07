@@ -97,6 +97,19 @@ def _is_plain_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
+def _show(value: Any) -> str:
+    """Return a short, safe description of a user-supplied value for Log.txt.
+
+    ``repr()`` can itself raise (Python 3.11 refuses to turn an int of more
+    than 4,300 digits into text) and can be enormous, so cap it.
+    """
+    try:
+        text = repr(value)
+    except Exception:
+        return f"<a very large {type(value).__name__}>"
+    return text if len(text) <= 40 else f"{text[:37]}..."
+
+
 def _is_midi_value(value: Any) -> bool:
     """Return True for a valid 7-bit MIDI data value (0-127)."""
     return _is_plain_int(value) and 0 <= value <= 127
@@ -133,9 +146,9 @@ def _validate_cc_group(name: str, values: Any, expected_len: int) -> str | None:
         return f"{name} must contain {expected_len} CC numbers (got {len(values)})"
     for item in values:
         if not _is_midi_value(item):
-            # ``!r`` shows the value as Python would write it, e.g. '5' for a
-            # string versus 5 for a number.
-            return f"{name} contains invalid CC value {item!r} (must be 0-127)"
+            # _show() writes the value as Python would (e.g. '5' for text
+            # versus 5 for a number), safely and kept short.
+            return f"{name} contains invalid CC value {_show(item)} (must be 0-127)"
     return None
 
 
@@ -162,7 +175,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
         value = raw.get(name, default)
         if is_valid(value):
             return value
-        errors.append(f"{name} {rule} (got {value!r}); using default {default!r}")
+        errors.append(f"{name} {rule} (got {_show(value)}); using default {default!r}")
         return default
 
     midi_channel = setting(
@@ -218,7 +231,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
     recall_push_cc = raw.get("RECALL_PUSH_CC", defaults.recall_push_cc)
     if not _is_midi_value(recall_push_cc):
         cc_errors.append(
-            f"RECALL_PUSH_CC must be an integer from 0 to 127 (got {recall_push_cc!r})"
+            f"RECALL_PUSH_CC must be an integer from 0 to 127 (got {_show(recall_push_cc)})"
         )
 
     if not cc_errors:
@@ -258,10 +271,14 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
 
 
 def load_config() -> tuple[MixerConfig, list[str]]:
-    """Validate the settings at the top of this file.
+    """Validate the settings at the top of this file. Never raises.
 
     ``globals()`` is this module's own variables as a dict, so the constants
-    above are read by name exactly as the user edited them. The caller logs
-    any returned errors through a ``log_once.OnceLogger``.
+    above are read by name exactly as the user edited them. Any unexpected
+    error falls back to the factory settings rather than stopping the script.
+    The caller logs any returned errors through a ``log_once.OnceLogger``.
     """
-    return validate_config(globals())
+    try:
+        return validate_config(globals())
+    except Exception as exc:
+        return DEFAULT_CONFIG, [f"Could not read config.py ({exc}); using factory settings"]

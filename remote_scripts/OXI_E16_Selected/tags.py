@@ -55,13 +55,13 @@ def parse_tag(name: str, prefix: str = "!") -> Tag | None:
     return Tag(number=None, name=remainder.strip())
 
 
-def _format_tag_for_warning(tag: Tag) -> str:
-    """Return a short human-readable description of a tag for log warnings."""
+def _format_tag_for_warning(tag: Tag, prefix: str) -> str:
+    """Return the tag as the user typed it (e.g. ``!3 HPF``) for log warnings."""
     if tag.number is not None and tag.name:
-        return f"#{tag.number} {tag.name}"
+        return f"{prefix}{tag.number} {tag.name}"
     if tag.number is not None:
-        return f"#{tag.number}"
-    return tag.name or "(unnamed)"
+        return f"{prefix}{tag.number}"
+    return f"{prefix}{tag.name}"
 
 
 def _collect_section_encoders(
@@ -79,6 +79,7 @@ def _assign_track_candidates(
     candidates: Iterable[tuple[Hashable, Tag]],
     allowed_encoders: list[int],
     track_description: str,
+    tag_prefix: str,
     assignments: dict[int, Hashable],
     warnings: list[str],
 ) -> None:
@@ -96,7 +97,7 @@ def _assign_track_candidates(
             unnumbered.append((key, tag))
             continue
 
-        tag_desc = _format_tag_for_warning(tag)
+        tag_desc = _format_tag_for_warning(tag, tag_prefix)
         if tag.number not in allowed_set:
             warnings.append(
                 f"{track_description} tag '{tag_desc}' targets encoder {tag.number}, "
@@ -119,7 +120,7 @@ def _assign_track_candidates(
     for key, tag in unnumbered:
         encoder = next(free_encoders, None)
         if encoder is None:
-            tag_desc = _format_tag_for_warning(tag)
+            tag_desc = _format_tag_for_warning(tag, tag_prefix)
             warnings.append(
                 f"{track_description} tag '{tag_desc}' overflow: "
                 "no free encoders left in its Encoder Section"
@@ -134,6 +135,7 @@ def assign_sections(
     selected_candidates: Iterable[tuple[Hashable, Tag]],
     main_candidates: Iterable[tuple[Hashable, Tag]],
     selected_is_main: bool,
+    tag_prefix: str = "!",
 ) -> tuple[dict[int, Hashable], list[str]]:
     """Assign Tagged Parameters to E16 encoders according to Encoder Sections.
 
@@ -145,6 +147,8 @@ def assign_sections(
             Selected Track. Ignored when ``selected_is_main`` is true.
         main_candidates: ``(key, Tag)`` pairs in walk order from the Main Track.
         selected_is_main: True when the Selected Track is the Main Track.
+        tag_prefix: The prefix that marks a Tagged Parameter, so warnings
+            show each tag as the user typed it.
 
     Returns:
         A ``(assignments, warnings)`` pair where ``assignments`` maps 1-based
@@ -162,6 +166,7 @@ def assign_sections(
             selected_candidates,
             selected_encoders,
             "Selected Track",
+            tag_prefix,
             assignments,
             warnings,
         )
@@ -170,6 +175,7 @@ def assign_sections(
         main_candidates,
         main_encoders,
         "Main Track",
+        tag_prefix,
         assignments,
         warnings,
     )
