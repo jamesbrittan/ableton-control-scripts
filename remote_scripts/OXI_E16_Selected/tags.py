@@ -1,0 +1,177 @@
+"""Pure tag parsing and Encoder Section layout for OXI_E16_Selected.
+
+This module intentionally has no Ableton Live or ``ableton`` imports so it
+can be unit-tested directly with the Python standard library.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any, Hashable, Iterable, Mapping, Sequence
+
+# Matches 1–2 ASCII digits at the start of the text after the prefix,
+# followed by whitespace and the rest of the name, or end of string.
+# Using [0-9] rather than \d avoids treating Unicode superscripts or
+# non-ASCII numerals as encoder numbers.
+_NUMBERED_TAG_RE = re.compile(r"^([0-9]{1,2})(?:\s+(.*)|$)", re.DOTALL)
+
+
+@dataclass(frozen=True)
+class Tag:
+    """A parsed Tagged Parameter name.
+
+    Attributes:
+        number: 1-based encoder number requested by the tag, or ``None`` if
+            the tag is unnumbered and should fill the next free encoder.
+        name: Remaining display text after stripping the prefix, optional
+            encoder number, and surrounding whitespace.
+    """
+
+    number: int | None
+    name: str
+
+
+def parse_tag(name: str, prefix: str = "!") -> Tag | None:
+    """Parse a Rack macro name into a :class:`Tag`, or ``None`` if untagged.
+
+    Rules:
+    - A macro is tagged when ``name`` starts with ``prefix``.
+    - A numbered tag has 1–2 digits immediately after ``prefix``, followed by
+      whitespace or the end of the string (for example ``"!5 Cutoff"`` or
+      ``"!12"``).
+    - Anything else after ``prefix`` is an unnumbered tag (for example
+      ``"!HPF"``, ``"!3D Width"``, or ``"! Drive"``).
+    - Leading and trailing whitespace in the resulting tag name is stripped.
+    """
+    if not prefix or not name or not name.startswith(prefix):
+        return None
+
+    remainder = name[len(prefix) :]
+    match = _NUMBERED_TAG_RE.match(remainder)
+    if match is not None:
+        number = int(match.group(1))
+        label_name = (match.group(2) or "").strip()
+        return Tag(number=number, name=label_name)
+
+    return Tag(number=None, name=remainder.strip())
+
+
+def _format_tag_for_warning(tag: Tag) -> str:
+    """Return a short human-readable description of a tag for log warnings."""
+    if tag.number is not None and tag.name:
+        return f"#{tag.number} {tag.name}"
+    if tag.number is not None:
+        return f"#{tag.number}"
+    return tag.name or "(unnamed)"
+
+
+def _collect_section_encoders(
+    sections: Sequence[Mapping[str, Any]], source: str
+) -> list[int]:
+    """Return sorted unique 1-based encoder numbers for one section source."""
+    encoders: set[int] = set()
+    for section in sections:
+        if section.get("source") == source:
+            encoders.update(int(enc) for enc in section.get("encoders", ()))
+    return sorted(encoders)
+
+
+def _assign_track_candidates(
+    candidates: Iterable[tuple[Hashable, Tag]],
+    allowed_encoders: list[int],
+    track_label: str,
+    assignments: dict[int, Hashable],
+    warnings: list[str],
+) -> None:
+    """Place one track's candidates into its allowed Encoder Section(s).
+
+    Numbered tags are placed first in walk order so a later numbered tag can
+    never be displaced by an earlier unnumbered tag. Unnumbered tags then
+    fill the lowest remaining free encoders in walk order.
+    """
+    allowed_set = set(allowed_encoders)
+    unnumbered: list[tuple[Hashable, Tag]] = []
+
+    for key, tag in candidates:
+        if tag.number is None:
+            unnumbered.append((key, tag))
+            continue
+
+        tag_desc = _format_tag_for_warning(tag)
+        if tag.number not in allowed_set:
+            warnings.append(
+                f"{track_label} tag '{tag_desc}' targets encoder {tag.number}, "
+                "which is outside its Encoder Section"
+            )
+            continue
+
+        if tag.number in assignments:
+            warnings.append(
+                f"{track_label} tag '{tag_desc}' clashes with an earlier tag "
+                f"on encoder {tag.number}"
+            )
+            continue
+
+        assignments[tag.number] = key
+
+    free_encoders = iter(enc for enc in allowed_encoders if enc not in assignments)
+    for key, tag in unnumbered:
+        encoder = next(free_encoders, None)
+        if encoder is None:
+            tag_desc = _format_tag_for_warning(tag)
+            warnings.append(
+                f"{track_label} tag '{tag_desc}' overflow: "
+                "no free encoders left in its Encoder Section"
+            )
+            continue
+
+        assignments[encoder] = key
+
+
+def assign_sections(
+    sections: Sequence[Mapping[str, Any]],
+    selected_candidates: Iterable[tuple[Hashable, Tag]],
+    main_candidates: Iterable[tuple[Hashable, Tag]],
+    selected_is_main: bool,
+) -> tuple[dict[int, Hashable], list[str]]:
+    """Assign Tagged Parameters to E16 encoders according to Encoder Sections.
+
+    Args:
+        sections: Sequence of section dicts, each with ``"source"``
+            (``"selected_tagged"``, ``"main_tagged"``, or ``"selected_sends"``)
+            and ``"encoders"`` (an iterable of 1-based encoder numbers 1–16).
+        selected_candidates: ``(key, Tag)`` pairs in walk order from the
+            Selected Track. Ignored when ``selected_is_main`` is true.
+        main_candidates: ``(key, Tag)`` pairs in walk order from the Main Track.
+        selected_is_main: True when the Selected Track is the Main Track.
+
+    Returns:
+        A ``(assignments, warnings)`` pair where ``assignments`` maps 1-based
+        encoder number to candidate ``key`` and ``warnings`` lists human-readable
+        warning strings for dropped, clashing, or overflowing tags.
+    """
+    assignments: dict[int, Hashable] = {}
+    warnings: list[str] = []
+
+    selected_encoders = _collect_section_encoders(sections, "selected_tagged")
+    main_encoders = _collect_section_encoders(sections, "main_tagged")
+
+    if not selected_is_main:
+        _assign_track_candidates(
+            selected_candidates,
+            selected_encoders,
+            "Selected Track",
+            assignments,
+            warnings,
+        )
+
+    _assign_track_candidates(
+        main_candidates,
+        main_encoders,
+        "Main Track",
+        assignments,
+        warnings,
+    )
+
+    return assignments, warnings
