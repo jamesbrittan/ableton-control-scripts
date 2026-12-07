@@ -6,6 +6,7 @@ This module intentionally imports only the Python standard library (never
 
 MODE_PICKUP = "pickup"
 MODE_JUMP = "jump"
+# Immutable set of valid modes so membership checks are fast and cannot be mutated.
 VALID_MODES = frozenset((MODE_PICKUP, MODE_JUMP))
 
 # A control within +/- 1 MIDI step of Live's 7-bit value engages straight away,
@@ -31,6 +32,7 @@ class PickupControl:
 
     def __init__(self, mode: str = MODE_PICKUP) -> None:
         if mode not in VALID_MODES:
+            # !r formats mode with repr() so quotes and non-string values are clear.
             raise ValueError(
                 f"Unknown Pick-up mode {mode!r}; expected one of {sorted(VALID_MODES)}"
             )

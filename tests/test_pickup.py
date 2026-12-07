@@ -43,7 +43,7 @@ class PickupControlTests(unittest.TestCase):
         control = PickupControl(MODE_PICKUP)
         self.assertFalse(control.on_hardware_value(20, live_value_7bit=60))
         self.assertFalse(control.on_hardware_value(45, live_value_7bit=60))
-        # Fast fader move jumps straight past 60 -> engages.
+        # Fast fader move moves straight past 60 -> engages.
         self.assertTrue(control.on_hardware_value(75, live_value_7bit=60))
         self.assertTrue(control.engaged)
         # Subsequent moves stay engaged.

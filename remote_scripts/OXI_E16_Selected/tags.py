@@ -4,8 +4,6 @@ This module intentionally has no Ableton Live or ``ableton`` imports so it
 can be unit-tested directly with the Python standard library.
 """
 
-from __future__ import annotations
-
 import re
 from dataclasses import dataclass
 from typing import Any, Hashable, Iterable, Mapping, Sequence
@@ -51,8 +49,8 @@ def parse_tag(name: str, prefix: str = "!") -> Tag | None:
     match = _NUMBERED_TAG_RE.match(remainder)
     if match is not None:
         number = int(match.group(1))
-        label_name = (match.group(2) or "").strip()
-        return Tag(number=number, name=label_name)
+        tag_name = (match.group(2) or "").strip()
+        return Tag(number=number, name=tag_name)
 
     return Tag(number=None, name=remainder.strip())
 
@@ -80,7 +78,7 @@ def _collect_section_encoders(
 def _assign_track_candidates(
     candidates: Iterable[tuple[Hashable, Tag]],
     allowed_encoders: list[int],
-    track_label: str,
+    track_description: str,
     assignments: dict[int, Hashable],
     warnings: list[str],
 ) -> None:
@@ -101,27 +99,29 @@ def _assign_track_candidates(
         tag_desc = _format_tag_for_warning(tag)
         if tag.number not in allowed_set:
             warnings.append(
-                f"{track_label} tag '{tag_desc}' targets encoder {tag.number}, "
+                f"{track_description} tag '{tag_desc}' targets encoder {tag.number}, "
                 "which is outside its Encoder Section"
             )
             continue
 
         if tag.number in assignments:
             warnings.append(
-                f"{track_label} tag '{tag_desc}' clashes with an earlier tag "
+                f"{track_description} tag '{tag_desc}' clashes with an earlier tag "
                 f"on encoder {tag.number}"
             )
             continue
 
         assignments[tag.number] = key
 
+    # Lazily evaluated generator yielding each unassigned encoder in order;
+    # next(free_encoders, None) pulls the next free one or returns None on overflow.
     free_encoders = iter(enc for enc in allowed_encoders if enc not in assignments)
     for key, tag in unnumbered:
         encoder = next(free_encoders, None)
         if encoder is None:
             tag_desc = _format_tag_for_warning(tag)
             warnings.append(
-                f"{track_label} tag '{tag_desc}' overflow: "
+                f"{track_description} tag '{tag_desc}' overflow: "
                 "no free encoders left in its Encoder Section"
             )
             continue
