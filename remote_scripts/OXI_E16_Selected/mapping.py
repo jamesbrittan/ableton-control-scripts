@@ -17,7 +17,7 @@ from .config import NUM_ENCODERS, SOURCE_SELECTED_SENDS
 from .tags import Tag, assign_sections, parse_tag
 
 
-def _is_valid_obj(obj: Any) -> bool:
+def is_valid_obj(obj: Any) -> bool:
     """Return True when a Live (or stub) object exists and is still alive.
 
     Mirrors ``ableton.v2.base.liveobj_valid`` (``return obj != None`` in
@@ -30,7 +30,7 @@ def _is_valid_obj(obj: Any) -> bool:
         return False
 
 
-def _read(obj: Any, attribute: str, default: Any = None) -> Any:
+def read_attr(obj: Any, attribute: str, default: Any = None) -> Any:
     """Read ``obj.attribute``, returning ``default`` if it's missing or unreadable.
 
     Live raises (not just AttributeError) when reading from an object that was
@@ -45,7 +45,7 @@ def _read(obj: Any, attribute: str, default: Any = None) -> Any:
     return default if value is None else value
 
 
-def _read_items(obj: Any, attribute: str) -> tuple[Any, ...]:
+def read_items(obj: Any, attribute: str) -> tuple[Any, ...]:
     """Read a list-like attribute (devices, chains, parameters, sends) as a tuple.
 
     Returns ``()`` if reading *or looping over* it fails, so one bad object
@@ -62,7 +62,7 @@ def _is_plain_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _visible_rack_macros(rack: Any) -> Sequence[Any]:
+def visible_rack_macros(rack: Any) -> Sequence[Any]:
     """Return the visible macro parameters of a Live Rack device.
 
     On a Live Rack, ``device.parameters[0]`` is always Device On and macros
@@ -70,11 +70,11 @@ def _visible_rack_macros(rack: Any) -> Sequence[Any]:
     tells us how many macros are currently visible so hidden macros and trailing
     parameters such as Chain Selector are ignored.
     """
-    parameters = _read_items(rack, "parameters")
+    parameters = read_items(rack, "parameters")
     if len(parameters) <= 1:
         return ()
 
-    visible_count = _read(rack, "visible_macro_count")
+    visible_count = read_attr(rack, "visible_macro_count")
     if _is_plain_int(visible_count) and visible_count >= 0:
         # Slice from index 1 (skipping Device On) up to, not including,
         # 1 + visible_count: exactly the visible macros.
@@ -82,38 +82,44 @@ def _visible_rack_macros(rack: Any) -> Sequence[Any]:
     return parameters[1:]
 
 
-def _walk_devices(devices: Sequence[Any], prefix: str) -> Iterator[tuple[Any, Tag]]:
-    """Yield ``(parameter, Tag)`` pairs in Rack walk order.
+def iter_racks(devices: Sequence[Any]) -> Iterator[Any]:
+    """Yield every Rack in ``devices`` (including nested Racks) in walk order.
 
     Walk order for each device list:
     1. devices in order;
-    2. for each Rack (``can_have_chains``), its own visible macros in order;
+    2. for each Rack (``can_have_chains``), yield the Rack itself first;
     3. then each chain in order, recursing into that chain's devices.
     """
     for device in devices:
-        if not _is_valid_obj(device) or not _read(device, "can_have_chains", False):
+        if not is_valid_obj(device) or not read_attr(device, "can_have_chains", False):
             continue
 
-        for param in _visible_rack_macros(device):
-            if not _is_valid_obj(param):
+        yield device
+
+        for chain in read_items(device, "chains"):
+            if not is_valid_obj(chain):
                 continue
-            name = _read(param, "name", "")
+            # ``yield from`` passes on every nested Rack the recursive walk yields.
+            yield from iter_racks(read_items(chain, "devices"))
+
+
+def _walk_devices(devices: Sequence[Any], prefix: str) -> Iterator[tuple[Any, Tag]]:
+    """Yield ``(parameter, Tag)`` pairs in Rack walk order."""
+    for rack in iter_racks(devices):
+        for param in visible_rack_macros(rack):
+            if not is_valid_obj(param):
+                continue
+            name = read_attr(param, "name", "")
             tag = parse_tag(name, prefix) if isinstance(name, str) else None
             if tag is not None:
                 yield (param, tag)
 
-        for chain in _read_items(device, "chains"):
-            if not _is_valid_obj(chain):
-                continue
-            # ``yield from`` passes on every candidate the nested walk yields.
-            yield from _walk_devices(_read_items(chain, "devices"), prefix)
-
 
 def collect_tagged_candidates(track: Any, prefix: str) -> list[tuple[Any, Tag]]:
     """Collect ``(parameter, Tag)`` candidates from all Racks on ``track``."""
-    if not _is_valid_obj(track):
+    if not is_valid_obj(track):
         return []
-    return list(_walk_devices(_read_items(track, "devices"), prefix))
+    return list(_walk_devices(read_items(track, "devices"), prefix))
 
 
 def _collect_send_encoders(sections: Sequence[Mapping[str, Any]]) -> list[int]:
@@ -154,8 +160,8 @@ def build_encoder_plan(
     # Use ``==`` rather than ``is`` because Live's Boost.Python API can return
     # distinct Python wrapper objects referring to the same underlying Track.
     selected_is_main = (
-        _is_valid_obj(selected_track)
-        and _is_valid_obj(main_track)
+        is_valid_obj(selected_track)
+        and is_valid_obj(main_track)
         and selected_track == main_track
     )
 
@@ -177,11 +183,11 @@ def build_encoder_plan(
     parameters: dict[int, Any] = dict(assignments)
 
     # Map Sends A-D on the Selected Track (the Main Track has no sends).
-    if _is_valid_obj(selected_track) and not selected_is_main:
-        mixer_device = _read(selected_track, "mixer_device")
-        sends = _read_items(mixer_device, "sends") if _is_valid_obj(mixer_device) else ()
+    if is_valid_obj(selected_track) and not selected_is_main:
+        mixer_device = read_attr(selected_track, "mixer_device")
+        sends = read_items(mixer_device, "sends") if is_valid_obj(mixer_device) else ()
         for send_idx, encoder_num in enumerate(_collect_send_encoders(sections)):
-            if send_idx < len(sends) and _is_valid_obj(sends[send_idx]):
+            if send_idx < len(sends) and is_valid_obj(sends[send_idx]):
                 parameters[encoder_num] = sends[send_idx]
 
     return MappingPlan(parameters=parameters, warnings=tuple(warnings))
@@ -208,7 +214,7 @@ def apply_encoder_plan(
 
         parameter = plan.parameters.get(encoder_num)
         try:
-            if _is_valid_obj(parameter):
+            if is_valid_obj(parameter):
                 encoder.connect_to(parameter)
                 continue
         except Exception as exc:

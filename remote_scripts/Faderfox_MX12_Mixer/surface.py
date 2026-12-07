@@ -4,9 +4,10 @@ Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Receives raw unmapped CCs from the MX12
 faders, pots and recall encoder push (never sending fader/pot feedback back to
 the controller; see ``docs/adr/0001-mx12-hardware-is-truth.md``), routes faders
-and pots through ``MixerControls`` and ``PickupControl``, and exposes Hardware
-Recall both locally (double press on ``RECALL_PUSH_CC``) and across scripts via
-``Faderfox_MX12_Mixer.hardware_recall()``.
+and pots through ``MixerControls`` and ``PickupControl``, handles Mute Row and
+Select Row buttons and LED feedback via ``ButtonsWatcher``, and exposes
+Hardware Recall both locally (double press on ``RECALL_PUSH_CC``) and across
+scripts via ``Faderfox_MX12_Mixer.hardware_recall()``.
 """
 
 import traceback
@@ -17,6 +18,7 @@ from ableton.v2.control_surface import MIDI_CC_TYPE, SimpleControlSurface
 from ableton.v2.control_surface.elements import EncoderElement
 
 from . import _clear_active_instance, _set_active_instance
+from .buttons_watcher import ButtonsWatcher
 from .columns import Columns
 from .columns_watcher import ColumnsWatcher
 from .config import DEFAULT_CONFIG, MixerConfig, load_config
@@ -41,6 +43,7 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
         self._config: MixerConfig = DEFAULT_CONFIG
         self._columns: Columns | None = None
         self._columns_watcher: ColumnsWatcher | None = None
+        self._buttons_watcher: ButtonsWatcher | None = None
         self._mixer_controls: MixerControls | None = None
         self._recall_push_handler: RecallPushHandler | None = None
         self._recall_push_element: EncoderElement | None = None
@@ -99,6 +102,20 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 self._create_raw_cc_elements()
                 self._create_recall_push_element()
                 self._refresh_mixer_targets(columns_rebuilt=True)
+
+                # ButtonsWatcher owns the momentary Mute Row and Select Row
+                # buttons and their track.mute / selected_track listeners.
+                self._buttons_watcher = self.register_disconnectable(
+                    ButtonsWatcher(
+                        song=self.song,
+                        columns=self._columns,
+                        config=self._config,
+                        log=self._log_once,
+                    )
+                )
+
+            if self._buttons_watcher is not None:
+                self._buttons_watcher.refresh_all_leds()
 
             _set_active_instance(self)
             self._c_instance.log_message(f"[{SCRIPT_NAME}] Started.")
@@ -242,6 +259,17 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
             self._log_once(
                 f"Unexpected error handling Live value change for {control.name}:\n"
                 f"{traceback.format_exc()}"
+            )
+
+    def refresh_state(self) -> None:
+        """Re-send all button LEDs when Live loads a Set or MIDI ports change."""
+        try:
+            super().refresh_state()
+            if self._buttons_watcher is not None:
+                self._buttons_watcher.refresh_all_leds()
+        except Exception:  # Never raise into Live.
+            self._log_once(
+                f"Unexpected error during refresh_state:\n{traceback.format_exc()}"
             )
 
     def disconnect(self) -> None:
