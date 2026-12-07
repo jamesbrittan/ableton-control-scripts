@@ -1,215 +1,162 @@
-"""MX12 12-Column track mapping and Live track-list tracking.
+"""MX12 Column mapping: which Live track each of the 12 Columns controls.
 
-Columns 1-11 map to the first 11 Top-level Tracks in order (tracks where
+Columns 1-11 are the first 11 Top-level Tracks in order (tracks where
 ``track.is_grouped`` is false). Column 12 is always the Main Track
 (``song.master_track``). Folding or unfolding a Group Track never changes
-the Column mapping.
+the Columns.
 
-This module uses duck-typed Live ``Song`` and ``Track`` objects and imports
-only the Python standard library so it can be unit-tested outside Live.
+This is a pure model: it works on whatever track list it is given and never
+listens to Live itself. ``columns_watcher.py`` owns the Live listeners and
+calls ``Columns.update()`` on the next tick (docs/adr/0002), so rebuild
+callbacks never run inside a Live notification.
+
+This module imports only the Python standard library so it can be unit-tested
+outside Live.
 """
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable
 from typing import Any
 
-from .config import NUM_TRACK_COLUMNS
 
+def _is_live_object(obj: Any) -> bool:
+    """Return True if ``obj`` is a Live object that still exists.
 
-def _is_valid_track(track: Any) -> bool:
-    """Return True when a Live Track object is present and still alive.
-
-    In Live's Python API, a deleted Track proxy still exists as a Python object
-    (so ``track is not None`` is True), but comparing ``track != None`` invokes
-    Live's C++ equality check and returns False once the track is deleted.
+    Mirrors ``ableton.v2.base.liveobj_valid`` (``return obj != None`` in
+    ``ableton/v2/base/live_api_utils.py``, decompiled Live 12 scripts). A
+    deleted Live track is still a Python object, but Live's own ``!=``
+    comparison reports it as equal to ``None``.
     """
-    return track != None  # noqa: E711
+    try:
+        return obj != None  # noqa: E711 (deliberate: see docstring)
+    except Exception:
+        return False
+
+
+def _is_top_level(track: Any) -> bool:
+    """Return True for a live track that is not inside a group.
+
+    Reading ``is_grouped`` on a track Live has just deleted can raise, so any
+    error counts as "not a Top-level Track" rather than escaping into Live.
+    """
+    try:
+        return _is_live_object(track) and not track.is_grouped
+    except Exception:
+        return False
 
 
 def _same_track(left: Any, right: Any) -> bool:
-    """Compare two Column entries safely (matching ``ableton.v2.base.liveobj_changed``)."""
+    """Compare two Column entries the way ``ableton.v2.base.liveobj_changed`` does."""
     return left == right and type(left) is type(right)
 
 
-def _column_tuples_equal(left: tuple[Any, ...], right: tuple[Any, ...]) -> bool:
-    """Return True when two Column track tuples hold the exact same tracks."""
-    if len(left) != len(right):
-        return False
-    return all(_same_track(a, b) for a, b in zip(left, right))
-
-
 def select_column_tracks(
-    tracks: Sequence[Any],
-    master_track: Any,
-    num_track_columns: int = NUM_TRACK_COLUMNS,
+    tracks: Iterable[Any],
+    main_track: Any,
+    num_track_columns: int,
 ) -> tuple[Any, ...]:
-    """Build the fixed Column tuple from Live's track list and Main Track.
+    """Build the Column tuple from Live's track list and the Main Track.
 
-    Returns a tuple of length ``num_track_columns + 1``:
-    - indices ``0 .. num_track_columns - 1``: the first ``num_track_columns``
-      Top-level Tracks (``not track.is_grouped``), padded with ``None`` when
-      the Live Set has fewer Top-level Tracks;
-    - index ``num_track_columns`` (Column 12 by default): the Main Track
-      (``master_track``), or ``None`` if unavailable.
+    Returns ``num_track_columns + 1`` entries: the first ``num_track_columns``
+    Top-level Tracks (``None`` for each Column the Set has no track for),
+    then the Main Track (``None`` if unavailable).
     """
-    top_level: list[Any] = [
-        track for track in tracks if _is_valid_track(track) and not track.is_grouped
-    ][:num_track_columns]
+    top_level: list[Any] = []
+    for track in tracks:
+        if len(top_level) == num_track_columns:
+            break
+        if _is_top_level(track):
+            top_level.append(track)
 
-    missing_count = num_track_columns - len(top_level)
-    if missing_count > 0:
-        top_level.extend([None] * missing_count)
-
-    main_track = master_track if _is_valid_track(master_track) else None
-    top_level.append(main_track)
+    top_level.extend([None] * (num_track_columns - len(top_level)))
+    top_level.append(main_track if _is_live_object(main_track) else None)
     return tuple(top_level)
 
 
 class Columns:
-    """Maintains the 12 MX12 Columns and notifies dependents when they change."""
+    """The current Column mapping, plus callbacks run whenever it changes."""
 
     def __init__(
         self,
-        song: Any,
-        num_track_columns: int = NUM_TRACK_COLUMNS,
-        on_rebuild: Callable[[], None] | None = None,
-        log_error: Callable[[str], None] | None = None,
+        num_track_columns: int,
+        log: Callable[[str], None] | None = None,
     ) -> None:
-        self._song = song
-        self._num_track_columns = num_track_columns
-        self._log_error = log_error
-        self._callbacks: list[Callable[[], None]] = []
-        if on_rebuild is not None:
-            self._callbacks.append(on_rebuild)
+        """Start with every Column empty.
 
-        self._tracks: tuple[Any, ...] = self._compute_tracks()
-        self._attach_listeners()
+        Args:
+            num_track_columns: the validated ``MixerConfig.num_track_columns``.
+            log: where to report problems; pass a ``log_once.OnceLogger`` so
+                each message is prefixed and logged once per session.
+        """
+        self._num_track_columns = num_track_columns
+        self._log = log
+        self._tracks: tuple[Any, ...] = (None,) * (num_track_columns + 1)
+        self._callbacks: list[Callable[[], None]] = []
 
     @property
     def tracks(self) -> tuple[Any, ...]:
-        """All Columns (Columns 1-11 followed by the Main Track in Column 12)."""
+        """Every Column's track: Columns 1-11, then the Main Track (Column 12)."""
         return self._tracks
 
     @property
     def track_columns(self) -> tuple[Any, ...]:
-        """Top-level Track Columns only (Columns 1-11; missing slots are ``None``)."""
+        """Columns 1-11 only; a Column with no track is ``None``."""
         return self._tracks[: self._num_track_columns]
 
     @property
     def main_track(self) -> Any:
-        """The Main Track in the final Column (Column 12)."""
+        """The Main Track in the last Column (Column 12)."""
         return self._tracks[self._num_track_columns]
 
-    def column_for_index(self, column_index: int) -> Any:
-        """Return the Track for a 0-based Column index, or ``None`` if empty."""
+    def track_for_column(self, column_index: int) -> Any:
+        """Return the track in 0-based Column ``column_index``, or ``None``."""
         if 0 <= column_index < len(self._tracks):
             return self._tracks[column_index]
         return None
 
-    def index_for_track(self, track: Any) -> int | None:
-        """Return the 0-based Column index holding ``track``, or ``None``."""
-        if not _is_valid_track(track):
+    def column_for_track(self, track: Any) -> int | None:
+        """Return the 0-based Column holding ``track``, or ``None`` if it has none."""
+        if not _is_live_object(track):
             return None
-        for idx, column_track in enumerate(self._tracks):
-            if _is_valid_track(column_track) and _same_track(column_track, track):
-                return idx
+        for column_index, column_track in enumerate(self._tracks):
+            if _is_live_object(column_track) and _same_track(column_track, track):
+                return column_index
         return None
 
     def add_rebuild_callback(self, callback: Callable[[], None]) -> None:
-        """Register a callback to run after the Column mapping changes."""
+        """Run ``callback`` (no arguments) after every change to the Columns."""
         if callback not in self._callbacks:
             self._callbacks.append(callback)
 
     def remove_rebuild_callback(self, callback: Callable[[], None]) -> None:
-        """Unregister a previously registered rebuild callback."""
+        """Stop running a callback added with ``add_rebuild_callback``."""
         if callback in self._callbacks:
             self._callbacks.remove(callback)
 
-    def rebuild(self, force: bool = False) -> bool:
-        """Recompute Columns from ``song`` and notify callbacks if changed.
+    def update(self, tracks: Iterable[Any], main_track: Any) -> bool:
+        """Recompute the Columns and run the callbacks if anything changed.
 
-        Args:
-            force: When True, notify callbacks even if the Column tracks did
-                not change (useful after a Set load or explicit refresh).
-
-        Returns:
-            True if callbacks were notified, False if the mapping was unchanged.
+        Returns True if the Columns changed. A callback that raises is logged
+        (once per distinct message) and the remaining callbacks still run.
         """
-        new_tracks = self._compute_tracks()
-        if not force and _column_tuples_equal(self._tracks, new_tracks):
+        new_tracks = select_column_tracks(tracks, main_track, self._num_track_columns)
+        # zip() pairs up old and new entries; all() is True only if every
+        # pair is the same track. Both tuples always have the same length.
+        unchanged = all(
+            _same_track(old, new) for old, new in zip(self._tracks, new_tracks)
+        )
+        if unchanged:
             return False
 
         self._tracks = new_tracks
+        # Loop over a copy (list(...)) so a callback can add or remove
+        # callbacks without disturbing this loop.
         for callback in list(self._callbacks):
             try:
                 callback()
             except Exception as exc:
-                self._report_error(f"Columns rebuild callback failed: {exc}")
+                self._report(f"Columns rebuild callback failed: {exc}")
         return True
 
-    def disconnect(self) -> None:
-        """Remove Live listeners and drop registered callbacks."""
-        self._detach_listeners()
-        self._callbacks.clear()
-
-    def _compute_tracks(self) -> tuple[Any, ...]:
-        """Read ``song.tracks`` and ``song.master_track`` without raising."""
-        try:
-            song_tracks = self._song.tracks
-            master_track = self._song.master_track
-        except Exception as exc:
-            self._report_error(f"Could not read song tracks: {exc}")
-            return (None,) * (self._num_track_columns + 1)
-        return select_column_tracks(song_tracks, master_track, self._num_track_columns)
-
-    def _attach_listeners(self) -> None:
-        """Listen to ``song.tracks`` (and ``song.visible_tracks`` as a fallback).
-
-        In Live's LOM, ``Track.is_grouped`` is not observable. *verify*:
-        regrouping a track is expected to fire ``song.tracks``; we also listen
-        to ``song.visible_tracks`` as a safety net in case dragging a track
-        into or out of an existing group only notifies ``visible_tracks``.
-        Because ``rebuild()`` always reads ``song.tracks`` and ignores no-op
-        rebuilds, folding or unfolding a group produces no callbacks.
-        """
-        self._safe_add_listener("tracks", self._on_tracks_changed)
-        self._safe_add_listener("visible_tracks", self._on_tracks_changed)
-
-    def _detach_listeners(self) -> None:
-        """Safely remove song listeners during shutdown."""
-        self._safe_remove_listener("tracks", self._on_tracks_changed)
-        self._safe_remove_listener("visible_tracks", self._on_tracks_changed)
-
-    def _safe_add_listener(
-        self, property_name: str, callback: Callable[[], None]
-    ) -> None:
-        add_fn = getattr(self._song, f"add_{property_name}_listener", None)
-        has_fn = getattr(self._song, f"{property_name}_has_listener", None)
-        if add_fn is None:
-            return
-        try:
-            if has_fn is None or not has_fn(callback):
-                add_fn(callback)
-        except RuntimeError as exc:
-            self._report_error(f"Could not add song.{property_name} listener: {exc}")
-
-    def _safe_remove_listener(
-        self, property_name: str, callback: Callable[[], None]
-    ) -> None:
-        remove_fn = getattr(self._song, f"remove_{property_name}_listener", None)
-        has_fn = getattr(self._song, f"{property_name}_has_listener", None)
-        if remove_fn is None:
-            return
-        try:
-            if has_fn is None or has_fn(callback):
-                remove_fn(callback)
-        except RuntimeError:
-            # Live can invalidate the song object while closing a Set; ignore.
-            pass
-
-    def _on_tracks_changed(self) -> None:
-        """Handle Live's ``song.tracks`` / ``song.visible_tracks`` notifications."""
-        self.rebuild(force=False)
-
-    def _report_error(self, message: str) -> None:
-        if self._log_error is not None:
-            self._log_error(message)
+    def _report(self, message: str) -> None:
+        if self._log is not None:
+            self._log(message)
