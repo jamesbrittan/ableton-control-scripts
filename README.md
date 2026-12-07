@@ -34,7 +34,7 @@ Columns 1–11 always follow the first 11 **Top-level Tracks** in Live's Set ord
 | Grey buttons (Mute Row) | Toggle track mute (CC 37–47) | Unclaimed (CC 48) | LED on when unmuted, off when muted |
 | Green buttons (Select Row) | Select track (CC 49–59) | Select Main Track (CC 60) | Radio LEDs; all off when Selected Track is outside Columns 1–12 |
 | Encoder turn | — | Unclaimed (CC 61) | Free for Live's MIDI Map mode |
-| Encoder push | — | Hardware Recall (CC 62) | Double press within 0.4 s recalls known fader/pot positions |
+| Encoder push | — | Hardware Recall (CC 62) | Double press within 0.4 s recalls known Hardware Positions |
 
 CC 12, 24, 48 and 61 are deliberately unclaimed so they remain free for Live's own MIDI Map mode.
 
@@ -265,11 +265,11 @@ RemoteScriptMessage: [Faderfox_MX12_Mixer] Hardware Recall: 20 applied, 3 unknow
 | No LED feedback on the MX12 | Output port is not set on the Control Surface slot, **Remote** is off in MIDI Ports, or the MX12 buttons are not set to LED mode **EHt**. |
 | Blank or stuck E16 OLED Labels / Title | `lua/e16_live.lua` is not attached to the scene, the E16 is not on Page 1, the wrong E16 USB port is selected in Live (should be USB1), `USB_OUT` in `lua/e16_live.lua` does not reach Live, or `SYSEX_MANUFACTURER_ID` differs between `config.py` and `MFR` in the Lua script. |
 | `No MX12` shown on the E16 after double-pressing recall | `Faderfox_MX12_Mixer` is not loaded in a Control Surface slot, or `MX12_SCRIPT_PACKAGE` in E16 `config.py` does not match its folder name. |
-| Macro renames do not update Labels automatically | Check whether Live 12 fired `DeviceParameter.name` listeners in `Log.txt`; if Live does not expose rename listeners on your version, switching tracks or leaving and returning to Page 1 on the E16 forces a full refresh. |
+| Rack macro renames do not update Labels automatically | Check whether Live 12 fired `DeviceParameter.name` listeners in `Log.txt`; if Live does not expose rename listeners on your version, switching tracks or leaving and returning to Page 1 on the E16 forces a full refresh. |
 
 ### Reloading a script without restarting Live
 
-After editing `config.py` or a script file, open **Settings → Link, Tempo & MIDI**, set that script's Control Surface slot to **None**, and then select the script again. Live unloads and reloads the Python modules cleanly (check `Log.txt` for `Disconnected.` followed by `Started.`).
+To reset a script's state or reconnect its MIDI listeners without restarting Live, open **Settings → Link, Tempo & MIDI**, set that script's Control Surface slot to **None**, and then select the script again (check `Log.txt` for `Disconnected.` followed by `Started.`). Because Live's embedded Python keeps imported modules cached in `sys.modules`, restart Live after editing `config.py` or a script `.py` file so your changes take effect.
 
 ---
 
