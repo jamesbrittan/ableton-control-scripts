@@ -321,6 +321,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 - [ ] No MIDI is sent to fader or pot CCs (check with a MIDI monitor).
 - [ ] A Set with no return tracks gives no errors when the pots move.
 - [ ] Reordering tracks keeps Hardware Positions, and the next move is subject to pick-up.
+- [ ] `PICKUP_MODE` is validated against the allowed modes before any `PickupControl` is created; an invalid value logs one clear message and falls back to `"pickup"`.
 
 **Depends on:** T5, T6.
 
@@ -376,6 +377,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 - [ ] Controls not moved since Live started are left alone.
 - [ ] Automated volumes are left alone, and their automation isn't disabled.
 - [ ] Calling `hardware_recall()` from another package (`importlib.import_module("Faderfox_MX12_Mixer").hardware_recall()`) works while the script is loaded and returns `None` after it is removed from its slot.
+- [ ] `DOUBLE_PRESS_SECONDS` is validated (a number of seconds above 0 and at most 5) before the `DoublePressDetector` is created; an invalid value logs one clear message and falls back to `0.4`.
 
 **Depends on:** T5, T7.
 
@@ -383,7 +385,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 
 ## T10: E16: script skeleton, encoders and section mapping
 
-**Files:** `remote_scripts/OXI_E16_Selected/surface.py`, `remote_scripts/OXI_E16_Selected/config.py` and `remote_scripts/OXI_E16_Selected/mapping.py`.
+**Files:** `remote_scripts/OXI_E16_Selected/surface.py`, `config.py`, `mapping.py` (pure) and `log_once.py` (pure; a copy of the MX12 one with the script name changed, kept in step by a test).
 
 **Description:**
 
@@ -399,7 +401,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 - `SYSEX_MANUFACTURER_ID = 0x7D`;
 - `MX12_SCRIPT_PACKAGE = "Faderfox_MX12_Mixer"`.
 
-Validate the config at start: each encoder appears in at most one section, and the sources are known. Log clearly and fall back to the defaults when it's invalid.
+Validate the config at start: each encoder appears in at most one section, and the sources are known. An invalid setting falls back to its factory default on its own (the dataclass holds literal factory values, never the user-edited constants) and is logged once; `ENCODER_CCS` and `RECALL_TRIGGER_CC` fall back together. `DOUBLE_PRESS_SECONDS` must be above 0 and at most 5. `load_config()` never raises.
 
 **Mapping:**
 - Create 16 absolute CC encoder elements. They use Live-native mapping (`connect_to`), so Live handles value feedback to the E16 rings by itself.
@@ -498,6 +500,7 @@ Validate the config at start: each encoder appears in at most one section, and t
 - [ ] A double press runs Hardware Recall on the MX12 and shows `Recalled <n>`.
 - [ ] With the MX12 script removed from its slot, a double press shows `No MX12` and nothing is raised into Live.
 - [ ] The same behaviour through `F0 7D 05 F7`.
+- [ ] `DOUBLE_PRESS_SECONDS` is validated (a number of seconds above 0 and at most 5) before the `DoublePressDetector` is created; an invalid value logs one clear message and falls back to `0.4`.
 
 **Depends on:** T9, T12.
 

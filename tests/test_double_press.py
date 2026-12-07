@@ -24,6 +24,8 @@ class FakeClock:
     def __init__(self, start: float = 0.0) -> None:
         self.now = start
 
+    # Defining __call__ makes each FakeClock instance callable like a function,
+    # so it can stand in for time.monotonic.
     def __call__(self) -> float:
         return self.now
 

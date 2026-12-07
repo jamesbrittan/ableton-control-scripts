@@ -185,6 +185,31 @@ class MixerConfigTests(unittest.TestCase):
                 self.assertEqual(cfg.double_press_seconds, 0.4)
                 self.assertTrue(errors)
 
+    def test_huge_numbers_fall_back_and_the_messages_stay_short(self):
+        # Python 3.11 refuses to turn an int of 4,300+ digits into text, so
+        # even writing the error message must not raise.
+        huge = 10**5000
+        cfg, errors = config.validate_config({"MIDI_CHANNEL": huge, "LED_ON": 100})
+        self.assertEqual(cfg.midi_channel, 2)
+        self.assertEqual(cfg.led_on, 100)
+        self.assertEqual(len(errors), 1)
+        self.assertLess(len(errors[0]), 200)
+
+        for name, value in (
+            ("FADER_CCS", (huge,) + tuple(range(26, 37))),
+            ("RECALL_PUSH_CC", huge),
+        ):
+            with self.subTest(name=name):
+                cfg, errors = config.validate_config({name: value})
+                self.assertEqual(cfg.fader_ccs, config.DEFAULT_CONFIG.fader_ccs)
+                self.assertTrue(errors)
+                self.assertTrue(all(len(error) < 200 for error in errors))
+
+    def test_load_config_survives_a_huge_number_edit(self):
+        cfg, errors = load_edited_config("MIDI_CHANNEL", "10**5000").load_config()
+        self.assertEqual(cfg.midi_channel, 2)
+        self.assertEqual(len(errors), 1)
+
     def test_column_count_without_matching_ccs_resets_both(self):
         cfg, errors = config.validate_config({"NUM_TRACK_COLUMNS": 8})
         self.assertEqual(cfg.num_track_columns, 11)

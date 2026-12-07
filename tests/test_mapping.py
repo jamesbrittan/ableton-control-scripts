@@ -1,0 +1,387 @@
+"""Unit tests for OXI_E16_Selected.mapping."""
+
+import unittest
+
+import tests
+
+# Keep tests imported first so tests/__init__.py adds remote_scripts/ to
+# sys.path when `python3 -m unittest discover tests` runs from the repo root.
+assert tests
+
+from OXI_E16_Selected.config import DEFAULT_CONFIG  # noqa: E402
+from OXI_E16_Selected.mapping import (  # noqa: E402
+    apply_encoder_plan,
+    build_encoder_plan,
+    collect_tagged_candidates,
+)
+
+
+class _StubParam:
+    def __init__(self, name: str):
+        self.name = name
+
+    def __repr__(self) -> str:
+        return f"_StubParam({self.name!r})"
+
+
+class _StubDevice:
+    def __init__(
+        self,
+        name: str,
+        *,
+        can_have_chains: bool = False,
+        macros: tuple[_StubParam, ...] = (),
+        trailing_params: tuple[_StubParam, ...] = (),
+        visible_macro_count: int | None = None,
+        chains: tuple["_StubChain", ...] = (),
+    ):
+        self.name = name
+        self.can_have_chains = can_have_chains
+        # Index 0 is always Device On on a Live device.
+        self.parameters = (_StubParam("Device On"), *macros, *trailing_params)
+        if visible_macro_count is not None:
+            self.visible_macro_count = visible_macro_count
+        self.chains = chains
+
+
+class _StubChain:
+    def __init__(self, devices: tuple[_StubDevice, ...] = ()):
+        self.devices = devices
+
+
+class _StubMixer:
+    def __init__(self, sends: tuple[_StubParam, ...] = ()):
+        self.sends = sends
+
+
+class _StubTrack:
+    def __init__(
+        self,
+        name: str,
+        *,
+        devices: tuple[_StubDevice, ...] = (),
+        sends: tuple[_StubParam, ...] | None = (),
+        track_id: int | None = None,
+    ):
+        self.name = name
+        self.devices = devices
+        self.mixer_device = _StubMixer(sends or ()) if sends is not None else None
+        self._track_id = track_id if track_id is not None else id(self)
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, _StubTrack):
+            return self._track_id == other._track_id
+        return False
+
+
+class _InvalidLiveObj:
+    """Mimics a deleted Boost.Python Live object: not None, yet == None."""
+
+    def __eq__(self, other: object) -> bool:
+        return other is None
+
+
+class _StubEncoder:
+    def __init__(self):
+        self.connected_param = None
+        self.release_calls = 0
+        self.sent_values: list[tuple[int, bool]] = []
+
+    def connect_to(self, param) -> None:
+        self.connected_param = param
+
+    def release_parameter(self) -> None:
+        self.connected_param = None
+        self.release_calls += 1
+
+    def send_value(self, value: int, force: bool = False) -> None:
+        self.sent_values.append((value, force))
+
+
+class CollectTaggedCandidatesTests(unittest.TestCase):
+    def test_walk_order_includes_nested_racks_and_skips_plain_devices(self):
+        p_outer_1 = _StubParam("!Outer 1")
+        p_inner = _StubParam("!Inner")
+        p_outer_2 = _StubParam("!Outer 2")
+        p_plain = _StubParam("!Not A Rack")
+
+        inner_rack = _StubDevice(
+            "Inner Rack",
+            can_have_chains=True,
+            macros=(p_inner,),
+            visible_macro_count=1,
+        )
+        outer_rack = _StubDevice(
+            "Outer Rack",
+            can_have_chains=True,
+            macros=(p_outer_1, _StubParam("Untagged")),
+            visible_macro_count=2,
+            chains=(_StubChain(devices=(inner_rack,)),),
+        )
+        plain_device = _StubDevice(
+            "EQ Eight",
+            can_have_chains=False,
+            macros=(p_plain,),
+        )
+        second_rack = _StubDevice(
+            "Second Rack",
+            can_have_chains=True,
+            macros=(p_outer_2,),
+            visible_macro_count=1,
+        )
+        track = _StubTrack("Synth", devices=(plain_device, outer_rack, second_rack))
+
+        found = collect_tagged_candidates(track, "!")
+        self.assertEqual([p for p, _ in found], [p_outer_1, p_inner, p_outer_2])
+
+    def test_visible_macro_count_hides_hidden_macros_and_chain_selector(self):
+        p_visible = _StubParam("!Visible")
+        p_hidden = _StubParam("!Hidden")
+        p_chain_sel = _StubParam("!Chain Selector")
+        rack = _StubDevice(
+            "Rack",
+            can_have_chains=True,
+            macros=(p_visible, p_hidden),
+            trailing_params=(p_chain_sel,),
+            visible_macro_count=1,
+        )
+        track = _StubTrack("Drums", devices=(rack,))
+
+        found = collect_tagged_candidates(track, "!")
+        self.assertEqual([p for p, _ in found], [p_visible])
+
+    def test_fallback_when_visible_macro_count_missing(self):
+        p_macro = _StubParam("!HPF")
+        rack = _StubDevice("Legacy Rack", can_have_chains=True, macros=(p_macro,))
+        track = _StubTrack("Bass", devices=(rack,))
+
+        found = collect_tagged_candidates(track, "!")
+        self.assertEqual([p for p, _ in found], [p_macro])
+
+    def test_handles_none_and_invalid_live_objects_silently(self):
+        self.assertEqual(collect_tagged_candidates(None, "!"), [])
+        self.assertEqual(collect_tagged_candidates(_InvalidLiveObj(), "!"), [])
+
+
+class BuildAndApplyEncoderPlanTests(unittest.TestCase):
+    def test_selected_tagged_main_tagged_and_sends_mapping(self):
+        p_hpf = _StubParam("!HPF")
+        p_lpf = _StubParam("!LPF")
+        p_drive = _StubParam("!5 Drive")
+        p_glue = _StubParam("!Glue")
+        send_a = _StubParam("Send A")
+        send_b = _StubParam("Send B")
+
+        selected_track = _StubTrack(
+            "Synth",
+            devices=(
+                _StubDevice(
+                    "FX",
+                    can_have_chains=True,
+                    macros=(p_hpf, p_lpf, p_drive),
+                    visible_macro_count=3,
+                ),
+            ),
+            sends=(send_a, send_b),
+        )
+        main_track = _StubTrack(
+            "Main",
+            devices=(
+                _StubDevice(
+                    "Main Chain",
+                    can_have_chains=True,
+                    macros=(p_glue,),
+                    visible_macro_count=1,
+                ),
+            ),
+            sends=(),
+        )
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=selected_track,
+            main_track=main_track,
+            tag_prefix="!",
+        )
+
+        self.assertEqual(plan.warnings, ())
+        self.assertEqual(
+            plan.parameters,
+            {
+                1: p_hpf,
+                2: p_lpf,
+                5: p_drive,
+                9: p_glue,
+                13: send_a,
+                14: send_b,
+            },
+        )
+
+    def test_selecting_main_track_blanks_selected_and_send_sections(self):
+        p_glue = _StubParam("!Glue")
+        # Distinct Python objects sharing the same underlying Live track ID
+        # mimic Boost.Python wrapper equality (`==` is True, `is` is False).
+        main_wrapper_a = _StubTrack(
+            "Main",
+            devices=(
+                _StubDevice(
+                    "Main Chain",
+                    can_have_chains=True,
+                    macros=(p_glue,),
+                    visible_macro_count=1,
+                ),
+            ),
+            sends=(),
+            track_id=999,
+        )
+        main_wrapper_b = _StubTrack(
+            "Main",
+            devices=main_wrapper_a.devices,
+            sends=(),
+            track_id=999,
+        )
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=main_wrapper_a,
+            main_track=main_wrapper_b,
+            tag_prefix="!",
+        )
+
+        self.assertEqual(plan.parameters, {9: p_glue})
+
+    def test_warnings_use_the_configured_tag_prefix(self):
+        rack = _StubDevice(
+            "Rack",
+            can_have_chains=True,
+            macros=(_StubParam("@9 Glue"),),
+            visible_macro_count=1,
+        )
+        track = _StubTrack("Bass", devices=(rack,))
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=track,
+            main_track=None,
+            tag_prefix="@",
+        )
+
+        self.assertEqual(len(plan.warnings), 1)
+        self.assertIn("'@9 Glue'", plan.warnings[0])
+
+    def test_empty_track_produces_empty_plan_without_errors(self):
+        empty_track = _StubTrack("Empty", devices=(), sends=())
+        main_track = _StubTrack("Main", devices=(), sends=())
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=empty_track,
+            main_track=main_track,
+            tag_prefix="!",
+        )
+
+        self.assertEqual(plan.parameters, {})
+        self.assertEqual(plan.warnings, ())
+
+    def test_apply_encoder_plan_connects_mapped_and_blanks_unmapped(self):
+        p_hpf = _StubParam("!HPF")
+        selected_track = _StubTrack(
+            "Lead",
+            devices=(
+                _StubDevice(
+                    "FX",
+                    can_have_chains=True,
+                    macros=(p_hpf,),
+                    visible_macro_count=1,
+                ),
+            ),
+            sends=(),
+        )
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=selected_track,
+            main_track=_StubTrack("Main"),
+            tag_prefix="!",
+        )
+        encoders = {i: _StubEncoder() for i in range(1, 17)}
+
+        apply_encoder_plan(encoders, plan)
+
+        self.assertIs(encoders[1].connected_param, p_hpf)
+        self.assertEqual(encoders[1].release_calls, 0)
+        self.assertEqual(encoders[1].sent_values, [])
+
+        for enc_num in range(2, 17):
+            with self.subTest(enc_num=enc_num):
+                self.assertIsNone(encoders[enc_num].connected_param)
+                self.assertEqual(encoders[enc_num].release_calls, 1)
+                self.assertEqual(encoders[enc_num].sent_values, [(0, True)])
+
+
+
+class _UnreadableParam:
+    """A macro Live deleted mid-refresh: reading its name raises."""
+
+    @property
+    def name(self) -> str:
+        raise RuntimeError("parameter was deleted")
+
+
+class _FailingEncoder(_StubEncoder):
+    def connect_to(self, param) -> None:
+        raise RuntimeError("connect failed")
+
+
+class RobustnessTests(unittest.TestCase):
+    def test_unreadable_macro_is_skipped_and_the_rest_still_map(self):
+        rack = _StubDevice(
+            "Rack",
+            can_have_chains=True,
+            macros=(_UnreadableParam(), _StubParam("!HPF")),
+        )
+        track = _StubTrack("Bass", devices=(rack,))
+        candidates = collect_tagged_candidates(track, "!")
+        self.assertEqual([tag.name for _, tag in candidates], ["HPF"])
+
+    def test_one_failing_encoder_is_reported_and_others_still_update(self):
+        hpf = _StubParam("!HPF")
+        lpf = _StubParam("!LPF")
+        track = _StubTrack(
+            "Bass",
+            devices=(_StubDevice("Rack", can_have_chains=True, macros=(hpf, lpf)),),
+        )
+        plan = build_encoder_plan(DEFAULT_CONFIG.sections, track, None, "!")
+        encoders = {n: _StubEncoder() for n in range(1, 17)}
+        encoders[1] = _FailingEncoder()
+
+        problems = apply_encoder_plan(encoders, plan)
+
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Encoder 1", problems[0])
+        self.assertEqual(encoders[1].sent_values[-1][0], 0)  # blanked instead
+        self.assertIs(encoders[2].connected_param, lpf)
+
+
+class _BrokenList:
+    """A Live list that can be read but not looped over."""
+
+    def __iter__(self):
+        raise RuntimeError("list changed while reading")
+
+
+class UnloopableListTests(unittest.TestCase):
+    def test_lists_that_cannot_be_looped_over_are_skipped(self):
+        good_rack = _StubDevice("Good", can_have_chains=True, macros=(_StubParam("!HPF"),))
+        bad_rack = _StubDevice("Bad", can_have_chains=True)
+        bad_rack.parameters = _BrokenList()
+        bad_rack.chains = 7  # not a list at all
+        track = _StubTrack("Bass", devices=(bad_rack, good_rack))
+        self.assertEqual(
+            [tag.name for _, tag in collect_tagged_candidates(track, "!")], ["HPF"]
+        )
+        odd_track = _StubTrack("Odd")
+        odd_track.devices = 5
+        self.assertEqual(collect_tagged_candidates(odd_track, "!"), [])
+
+if __name__ == "__main__":
+    unittest.main()
