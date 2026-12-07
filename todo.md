@@ -4,18 +4,7 @@ Each task is written to be picked up on its own. Before starting any task, read:
 
 - [`CONTEXT.md`](CONTEXT.md): the glossary. Use these terms in code, comments and docs (for example `hardware_position`, `tagged_parameter`, `encoder_section`, never `snap` for recall).
 - [`docs/adr/0001-mx12-hardware-is-truth.md`](docs/adr/0001-mx12-hardware-is-truth.md): why the MX12 script handles fader values itself and sends no fader feedback.
-
-## Ground rules for every task
-
-- **Target:** Ableton Live 12 on macOS, Live's bundled Python 3.11. Two separate Remote Scripts, one per Control Surface slot.
-- **Public repo:** no personal names, usernames, absolute paths or machine-specific data anywhere. Use `~/` in docs.
-- **No third-party dependencies.** Tests use the standard library's `unittest` only, and run with `python3 -m unittest discover tests` from the repo root.
-- **Pure logic is separate from Live.** Modules marked *pure* must not import `Live`, `ableton` or anything outside the standard library, so they can be unit-tested outside Live.
-- **Never raise into Live.** A missing track, device, return or parameter is a normal state. Handle it by blanking, not by throwing. Anything unexpected is logged with a `[<ScriptName>]` prefix, and repeated messages are logged once per session.
-- **Live API gotcha:** Live does not allow changes to the Set from inside a listener callback ("Changes cannot be triggered by notifications"). Listeners may only read state and send MIDI. Changing the Set from a listener must be scheduled for later.
-- **Verify, don't guess, framework APIs.** Check anything in `ableton.v3` against the decompiled Live 12 sources at https://github.com/gluon/AbletonLive12_MIDIRemoteScripts, and Live Object Model names against https://docs.cycling74.com/apiref/lom/. Where this file says *verify*, the API detail is unconfirmed.
-- **Comments:** the maintainer is new to Python and Live's API. Explain the *why* of anything framework-specific.
-- **Language:** UK English in docs and comments.
+- [`CODING_STANDARDS.md`](CODING_STANDARDS.md): the rules every task follows and every review checks. Where this file says *verify*, the API detail is unconfirmed.
 
 ## Settled facts used below
 
