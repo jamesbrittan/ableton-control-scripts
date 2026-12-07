@@ -4,7 +4,10 @@
 is checked in Live (todo.md T6 acceptance criteria), not here.
 """
 
+import re
+import types
 import unittest
+from pathlib import Path
 
 import tests
 
@@ -15,6 +18,33 @@ assert tests
 from Faderfox_MX12_Mixer import config  # noqa: E402
 from Faderfox_MX12_Mixer.columns import Columns, select_column_tracks  # noqa: E402
 from Faderfox_MX12_Mixer.log_once import OnceLogger  # noqa: E402
+
+
+_CONFIG_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "remote_scripts"
+    / "Faderfox_MX12_Mixer"
+    / "config.py"
+)
+
+
+def load_edited_config(name: str, value_source: str) -> types.ModuleType:
+    """Load a copy of config.py with ``NAME = ...`` rewritten, as a user would edit it.
+
+    Patching the module after import isn't enough: dataclass defaults are
+    fixed when the module is first run, which is exactly when Live reads the
+    user's edits. So run a fresh copy of the edited source instead.
+    """
+    source = _CONFIG_PATH.read_text()
+    # (?m) makes ^ match at the start of each line, so only the top-level
+    # constant is replaced.
+    edited, count = re.subn(rf"(?m)^{name} = .*$", f"{name} = {value_source}", source)
+    assert count == 1, name
+    module = types.ModuleType("Faderfox_MX12_Mixer.edited_config")
+    # __package__ lets the copy's "from .pickup import ..." resolve.
+    module.__package__ = "Faderfox_MX12_Mixer"
+    exec(compile(edited, str(_CONFIG_PATH), "exec"), module.__dict__)
+    return module
 
 
 class FakeTrack:
@@ -123,6 +153,36 @@ class MixerConfigTests(unittest.TestCase):
                 self.assertEqual(cfg.fader_ccs, config.DEFAULT_CONFIG.fader_ccs)
                 self.assertEqual(cfg.recall_push_cc, config.DEFAULT_CONFIG.recall_push_cc)
                 self.assertEqual(cfg.midi_channel, 5)
+                self.assertTrue(errors)
+
+    def test_load_config_falls_back_to_factory_values_not_the_edited_ones(self):
+        # This is the path Live takes: the user edits the constants at the
+        # top of config.py and load_config() validates them. A bad edit must
+        # fall back to the factory value, not to itself.
+        edits = {
+            "MIDI_CHANNEL": ("99", "midi_channel", 2),
+            "PICKUP_MODE": ('"Pickup"', "pickup_mode", "pickup"),
+            "DOUBLE_PRESS_SECONDS": ("10**400", "double_press_seconds", 0.4),
+            "FADER_CCS": ("(1, 2)", "fader_ccs", tuple(range(25, 37))),
+            "NUM_TRACK_COLUMNS": ("8", "num_track_columns", 11),
+        }
+        for name, (value_source, field_name, factory_value) in edits.items():
+            with self.subTest(name=name):
+                edited_config = load_edited_config(name, value_source)
+                cfg, errors = edited_config.load_config()
+                self.assertEqual(getattr(cfg, field_name), factory_value)
+                self.assertTrue(errors)
+                self.assertEqual(cfg.fader_ccs, tuple(range(25, 37)))
+
+    def test_double_press_window_must_be_at_most_five_seconds(self):
+        self.assertEqual(
+            config.validate_config({"DOUBLE_PRESS_SECONDS": 5})[0].double_press_seconds,
+            5.0,
+        )
+        for too_long in (5.01, 60, 10**400):
+            with self.subTest(value=too_long):
+                cfg, errors = config.validate_config({"DOUBLE_PRESS_SECONDS": too_long})
+                self.assertEqual(cfg.double_press_seconds, 0.4)
                 self.assertTrue(errors)
 
     def test_column_count_without_matching_ccs_resets_both(self):

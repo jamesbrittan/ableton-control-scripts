@@ -16,6 +16,11 @@ inside Live and has no unit tests.
 
 from ableton.v2.base import EventObject, listens, liveobj_valid, task
 
+# How many times one update may re-read the Set if a Columns callback itself
+# changes the track list (see ``_update_columns``). Bounded so a callback that
+# always changes the track list can't loop forever.
+_MAX_UPDATE_PASSES = 3
+
 
 class ColumnsWatcher(EventObject):
     """Update a ``Columns`` model whenever Live's track list changes."""
@@ -35,6 +40,7 @@ class ColumnsWatcher(EventObject):
         self._song = song
         self._columns = columns
         self._log = log
+        self._track_list_changed = False
 
         # A task that runs ``_update_columns`` once, then stops. ``kill()``
         # parks it until a listener calls ``restart()``; several restarts in
@@ -56,23 +62,40 @@ class ColumnsWatcher(EventObject):
 
     @listens("tracks")
     def __on_tracks_changed(self):
-        self._update_task.restart()
+        self._schedule_update()
 
     @listens("visible_tracks")
     def __on_visible_tracks_changed(self):
+        self._schedule_update()
+
+    def _schedule_update(self):
+        self._track_list_changed = True
         self._update_task.restart()
 
     def _update_columns(self):
-        if not liveobj_valid(self._song):
-            return
-        try:
-            tracks = self._song.tracks
-            main_track = self._song.master_track
-        except Exception as exc:
-            if self._log is not None:
-                self._log(f"Could not read the Set's tracks: {exc}")
-            return
-        self._columns.update(tracks, main_track)
+        """Bring ``Columns`` up to date with the Set (runs from the task, not a listener).
+
+        If a ``Columns`` callback changes the track list while this runs, the
+        listener's ``restart()`` is undone when the task finishes (the task
+        kills itself after running). So instead of relying on the task, read
+        the Set again here, up to ``_MAX_UPDATE_PASSES`` times.
+        """
+        for _ in range(_MAX_UPDATE_PASSES):
+            self._track_list_changed = False
+            if not liveobj_valid(self._song):
+                return
+            try:
+                tracks = self._song.tracks
+                main_track = self._song.master_track
+            except Exception as exc:
+                if self._log is not None:
+                    self._log(f"Could not read the Set's tracks: {exc}")
+                return
+            self._columns.update(tracks, main_track)
+            if not self._track_list_changed:
+                return
+        if self._log is not None:
+            self._log("Columns callbacks kept changing the track list; stopped updating")
 
     def disconnect(self):
         self._update_task.kill()

@@ -52,26 +52,32 @@ LED_ON = 127
 LED_OFF = 0
 
 # Maximum gap in seconds between two presses of the recall encoder push to
-# count as a double press.
+# count as a double press (above 0, at most 5).
 DOUBLE_PRESS_SECONDS = 0.4
 
 
 @dataclass(frozen=True)
 class MixerConfig:
-    """Validated runtime settings for Faderfox_MX12_Mixer."""
+    """Validated runtime settings for Faderfox_MX12_Mixer.
 
-    midi_channel: int = MIDI_CHANNEL
-    num_track_columns: int = NUM_TRACK_COLUMNS
-    fader_ccs: tuple[int, ...] = FADER_CCS
-    send_a_ccs: tuple[int, ...] = SEND_A_CCS
-    send_b_ccs: tuple[int, ...] = SEND_B_CCS
-    mute_button_ccs: tuple[int, ...] = MUTE_BUTTON_CCS
-    select_button_ccs: tuple[int, ...] = SELECT_BUTTON_CCS
-    recall_push_cc: int = RECALL_PUSH_CC
-    pickup_mode: str = PICKUP_MODE
-    led_on: int = LED_ON
-    led_off: int = LED_OFF
-    double_press_seconds: float = DOUBLE_PRESS_SECONDS
+    The field defaults are the *factory* settings, written out here rather
+    than taken from the constants above. The constants are what the user
+    edits; if one is invalid it must fall back to these factory values, not
+    to the same invalid value.
+    """
+
+    midi_channel: int = 2
+    num_track_columns: int = 11
+    fader_ccs: tuple[int, ...] = tuple(range(25, 37))
+    send_a_ccs: tuple[int, ...] = tuple(range(1, 12))
+    send_b_ccs: tuple[int, ...] = tuple(range(13, 24))
+    mute_button_ccs: tuple[int, ...] = tuple(range(37, 48))
+    select_button_ccs: tuple[int, ...] = tuple(range(49, 61))
+    recall_push_cc: int = 62
+    pickup_mode: str = MODE_PICKUP
+    led_on: int = 127
+    led_off: int = 0
+    double_press_seconds: float = 0.4
 
     @property
     def midi_channel_index(self) -> int:
@@ -80,6 +86,10 @@ class MixerConfig:
 
 
 DEFAULT_CONFIG = MixerConfig()
+
+# Longest accepted double-press window, in seconds. Anything longer would make
+# unrelated presses count as a double press.
+MAX_DOUBLE_PRESS_SECONDS = 5.0
 
 
 def _is_plain_int(value: Any) -> bool:
@@ -103,10 +113,15 @@ def _is_valid_pickup_mode(value: Any) -> bool:
 
 
 def _is_valid_double_press_seconds(value: Any) -> bool:
-    is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
-    # math.isfinite rejects NaN and infinity (an infinite window would make
-    # every second press a double press).
-    return is_number and math.isfinite(value) and value > 0
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        seconds = float(value)
+    except OverflowError:
+        # An int too big to be a float, e.g. 10**400.
+        return False
+    # math.isfinite rejects NaN and infinity.
+    return math.isfinite(seconds) and 0 < seconds <= MAX_DOUBLE_PRESS_SECONDS
 
 
 def _validate_cc_group(name: str, values: Any, expected_len: int) -> str | None:
@@ -178,7 +193,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
         "DOUBLE_PRESS_SECONDS",
         defaults.double_press_seconds,
         _is_valid_double_press_seconds,
-        "must be a positive, finite number of seconds",
+        "must be a number of seconds above 0 and at most 5",
     )
 
     # CC mappings: (field name, config name, expected count).
