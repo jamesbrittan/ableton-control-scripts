@@ -121,7 +121,13 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         """Release all mapped parameters cleanly before Live unloads the script."""
         try:
             if self._refresh_task is not None:
-                self._refresh_task.kill()
+                try:
+                    self._refresh_task.kill()
+                except Exception:  # Keep releasing encoders and never raise into Live.
+                    self._log(
+                        f"Could not stop refresh task on disconnect:\n"
+                        f"{traceback.format_exc()}"
+                    )
             for encoder_num, encoder in self._encoders.items():
                 try:
                     encoder.release_parameter()
@@ -130,5 +136,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                         f"Encoder {encoder_num} could not be released on disconnect"
                     )
             self._log("Disconnected.")
+        except Exception:  # Never raise into Live.
+            self._log(f"Unexpected error during disconnect:\n{traceback.format_exc()}")
         finally:
             super().disconnect()

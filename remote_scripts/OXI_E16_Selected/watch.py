@@ -47,6 +47,9 @@ class StructureWatcher(EventObject):
 
         if liveobj_valid(song):
             try:
+                # @listens turns each method below into an ableton.v2 slot
+                # descriptor; setting .subject attaches the Live listener and
+                # EventObject disconnects it automatically on teardown.
                 # Both Song.View.selected_track and Song.return_tracks are
                 # confirmed observable in the Cycling '74 Live Object Model docs.
                 if liveobj_valid(song.view):
@@ -103,6 +106,10 @@ class StructureWatcher(EventObject):
                     f"{type(subject).__name__}; skipping"
                 )
                 return
+            # Slot.__init__ connects immediately. We manage these standalone
+            # Slots in self._dynamic_slots (rather than register_slot, which
+            # keeps disconnectables for the object's full lifetime) so rebuild()
+            # can disconnect and discard old track/device listeners cleanly.
             slot = Slot(
                 subject=subject,
                 listener=self._notify_change,
