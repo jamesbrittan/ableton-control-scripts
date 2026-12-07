@@ -43,7 +43,7 @@ The **rules** below are firm: breaking one is a defect. The **smells** further d
 
 ### Public repo
 
-- **The repo is public.** Use `~/` and relative paths in docs and code, with no personal names, usernames or machine-specific data. Before every PR, check that `grep -rniE '/Users/|/home/' . --exclude-dir=.git --exclude-dir=.reference` prints nothing.
+- **The repo is public.** Use `~/` and relative paths in docs and code, with no personal names, usernames or machine-specific data. Before every PR, check that `grep -rnE '/(Users|home)/[A-Za-z]' . --exclude-dir=.git --exclude-dir=.reference` prints nothing. (The pattern is written so it doesn't match itself.)
 - **Keep third-party code out of the repo**, including the Faderfox script in `.reference/`. Use it only as reference.
 
 ### Pull requests

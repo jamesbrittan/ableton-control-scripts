@@ -90,7 +90,7 @@ Put together a throwaway "hello" script that:
 - [ ] The folders `remote_scripts/Faderfox_MX12_Mixer/`, `remote_scripts/OXI_E16_Selected/`, `lua/` and `tests/` exist. Each script folder has `__init__.py` with `create_instance(c_instance)`, plus an empty `config.py`.
 - [ ] `README.md` placeholder with a title and a one-paragraph summary (filled in by T16).
 - [ ] `tests/` can import pure modules from both script folders, for example through a `tests/__init__.py` that adds `remote_scripts/` to `sys.path`. `python3 -m unittest discover tests` runs (zero tests is fine).
-- [ ] `grep -rniE '/Users/|/home/' .` (excluding `.reference/` and `.git/`) returns nothing.
+- [ ] `grep -rnE '/(Users|home)/[A-Za-z]' . --exclude-dir=.git --exclude-dir=.reference` returns nothing.
 
 **Depends on:** nothing.
 
