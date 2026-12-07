@@ -160,11 +160,11 @@ Put together a throwaway "hello" script that:
   5. Otherwise abbreviate:
      - Split into words on space, `_` and `-`.
      - Four or more words: take the first letter of each of the first 4 words.
-     - Fewer words: share the 4 characters between them (1 word gets 4; 2 words get 2+2; 3 words get 2+1+1).
-     - Within a word, take the first character, then the following consonants (not a, e, i, o or u, either case) in order. Digits count as consonants.
-     - If a word runs out of consonants, top up with its remaining letters in order.
-     - Keep the original case.
-- **`dedupe_labels(labels: dict[int, str]) -> dict[int, str]`:** where non-empty labels clash, the lowest-numbered encoder keeps its label. The others have their last character replaced by `2`, `3` and so on, padding to 4 first if the label is shorter.
+     - Fewer words: share the 4 characters between them (1 word gets 4; 2 words get 2+2; 3 words get 2+1+1). A word shorter than its share passes its spare characters to the other words (`"A-Reverb"` → `"ARvr"`, `"Filter Q"` → `"FltQ"`).
+     - Within a word, take the first character, then the following consonants (not a, e, i, o or u, either case). Digits count as consonants.
+     - If a word runs out of consonants, top up with its remaining letters, then (for names with no letters) any other characters.
+     - The chosen characters keep their original order and case within the word (`"Drive"` → `"Driv"`, `"Audio"` → `"Audi"`).
+- **`dedupe_labels(labels: dict[int, str]) -> dict[int, str]`:** where non-empty labels clash (case-sensitive), the lowest-numbered encoder keeps its label. Each later clash gets a number suffix `2`, `3` … `10` …: appended if the label is shorter than 4 (`"EQ"` → `"EQ2"`), otherwise replacing its last character(s) (`"Filt"` → `"Fil2"`, `"Fi10"`). A label that didn't clash is never changed, so generated labels skip any label already in use.
 - **`make_title(track_name, is_main) -> str`:** `"Main"` when `is_main`, otherwise `to_ascii(track_name)` cut to 15 characters.
 
 **Acceptance criteria**

@@ -75,7 +75,9 @@ def _abbreviate_word(word: str, budget: int) -> str:
         return word
 
     chosen_indices: list[int] = [0]
-    # Fill the remaining character budget in priority order.
+    # Fill the remaining character budget in priority order. Each entry is a
+    # function taking one character and returning True/False; ``str.isalpha``
+    # is the string method used as a plain function (str.isalpha("a") is True).
     for predicate in (_is_consonant, str.isalpha, _is_any_char):
         for idx in range(1, len(word)):
             if len(chosen_indices) >= budget:
@@ -145,34 +147,42 @@ def make_label(name: str, short_names: Mapping[str, str] | None = None) -> str:
 def dedupe_labels(labels: Mapping[int, str]) -> dict[int, str]:
     """Disambiguate clashing non-empty Labels across encoder numbers.
 
-    The lowest-numbered encoder keeps its Label. Clashing Labels on higher
-    encoders are padded with spaces to 4 characters if shorter, then have
-    their trailing character(s) replaced by ``2``, ``3``, and so on until
-    unique.
-    """
-    result: dict[int, str] = {}
-    used: set[str] = set()
+    The lowest-numbered encoder keeps its Label. Each later clashing Label
+    gets a number suffix (``2``, ``3`` … ``10`` …): appended if the Label is
+    shorter than 4 characters (``"EQ"`` -> ``"EQ2"``), otherwise replacing
+    its last character(s) (``"Filt"`` -> ``"Fil2"``). Clashes are
+    case-sensitive.
 
+    Labels that did not clash are never changed: a generated Label must not
+    take a name another encoder already shows.
+    """
+    # Reserve every original Label up front, so a generated Label (for
+    # example "Fil2") can never take over a Label that another encoder
+    # already has on its own.
+    taken: set[str] = {label for label in labels.values() if label}
+    kept: set[str] = set()
+    result: dict[int, str] = {}
+
+    # sorted() on a dict returns its keys (encoder numbers) in ascending
+    # order, so the lowest-numbered encoder sees each Label first.
     for encoder in sorted(labels):
         label = labels[encoder]
         if not label:
             result[encoder] = ""
             continue
 
-        if label not in used:
+        if label not in kept:
             result[encoder] = label
-            used.add(label)
+            kept.add(label)
             continue
 
-        # ljust(4) pads shorter Labels with spaces on the right to 4 chars.
-        padded = label.ljust(LABEL_MAX_LEN)[:LABEL_MAX_LEN]
         suffix_num = 2
         while True:
             suffix = str(suffix_num)
-            candidate = padded[: LABEL_MAX_LEN - len(suffix)] + suffix
-            if candidate not in used:
+            candidate = label[: LABEL_MAX_LEN - len(suffix)] + suffix
+            if candidate not in taken:
                 result[encoder] = candidate
-                used.add(candidate)
+                taken.add(candidate)
                 break
             suffix_num += 1
 

@@ -90,10 +90,32 @@ class DedupeLabelsTests(unittest.TestCase):
             {2: "Filt", 5: "Fil2", 8: "Fil3"},
         )
 
-    def test_shorter_label_padded_to_four_before_suffix(self):
+    def test_shorter_label_gets_suffix_appended_without_padding(self):
         self.assertEqual(
-            dedupe_labels({1: "HPF", 2: "HPF", 3: "EQ", 4: "EQ"}),
-            {1: "HPF", 2: "HPF2", 3: "EQ", 4: "EQ 2"},
+            dedupe_labels({1: "HPF", 2: "HPF", 3: "EQ", 4: "EQ", 5: "A", 6: "A"}),
+            {1: "HPF", 2: "HPF2", 3: "EQ", 4: "EQ2", 5: "A", 6: "A2"},
+        )
+
+    def test_never_renames_a_label_that_did_not_clash(self):
+        # "Fil2" on encoder 3 is unique, so it must stay; the duplicate
+        # "Filt" on encoder 2 has to skip past it.
+        self.assertEqual(
+            dedupe_labels({1: "Filt", 2: "Filt", 3: "Fil2"}),
+            {1: "Filt", 2: "Fil3", 3: "Fil2"},
+        )
+
+    def test_ten_or_more_duplicates_use_two_digit_suffix(self):
+        result = dedupe_labels({enc: "Filt" for enc in range(1, 12)})
+        self.assertEqual(result[1], "Filt")
+        self.assertEqual(result[9], "Fil9")
+        self.assertEqual(result[10], "Fi10")
+        self.assertEqual(result[11], "Fi11")
+        self.assertEqual(len(set(result.values())), 11)
+
+    def test_clashes_are_case_sensitive(self):
+        self.assertEqual(
+            dedupe_labels({1: "Filt", 2: "filt"}),
+            {1: "Filt", 2: "filt"},
         )
 
     def test_empty_labels_not_deduped(self):
