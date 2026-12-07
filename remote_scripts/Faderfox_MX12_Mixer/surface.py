@@ -16,7 +16,7 @@ from ableton.v2.control_surface.elements import EncoderElement
 
 from .columns import Columns
 from .columns_watcher import ColumnsWatcher
-from .config import MixerConfig, load_config
+from .config import DEFAULT_CONFIG, MixerConfig, load_config
 from .log_once import SCRIPT_NAME, OnceLogger
 from .mixer_controls import MixerControl, MixerControls
 
@@ -26,57 +26,66 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
 
     def __init__(self, c_instance=None):
         super().__init__(c_instance=c_instance)
+        # Set safe values first so disconnect() and listeners remain safe even
+        # if startup fails part-way through.
         self._log_once = OnceLogger(self._c_instance.log_message, SCRIPT_NAME)
-        self._config: MixerConfig
-        self._columns: Columns
-        self._columns_watcher: ColumnsWatcher
-        self._mixer_controls: MixerControls
+        self._config: MixerConfig = DEFAULT_CONFIG
+        self._columns: Columns | None = None
+        self._columns_watcher: ColumnsWatcher | None = None
+        self._mixer_controls: MixerControls | None = None
+        self._return_tracks_task = None
         self._raw_elements: list[EncoderElement] = []
 
-        config, errors = load_config()
-        self._config = config
-        for error in errors:
-            self._log_once(f"Invalid config: {error}")
+        try:
+            config, errors = load_config()
+            self._config = config
+            for error in errors:
+                self._log_once(f"Invalid config: {error}")
 
-        # Control elements and listeners must be created inside component_guard()
-        # so SimpleControlSurface registers each element with Live (ADR 0002).
-        with self.component_guard():
-            self._columns = Columns(
-                num_track_columns=self._config.num_track_columns,
-                log=self._log_once,
-            )
-            self._mixer_controls = MixerControls(
-                columns=self._columns,
-                config=self._config,
-                log=self._log_once,
-            )
-
-            # ColumnsWatcher populates self._columns straight away and fires
-            # rebuild callbacks on later track/group changes via self._tasks.
-            self._columns_watcher = self.register_disconnectable(
-                ColumnsWatcher(
-                    song=self.song,
-                    columns=self._columns,
-                    tasks=self._tasks,
+            # Control elements and listeners must be created inside
+            # component_guard() so SimpleControlSurface registers each element
+            # with Live (ADR 0002).
+            with self.component_guard():
+                self._columns = Columns(
+                    num_track_columns=self._config.num_track_columns,
                     log=self._log_once,
                 )
-            )
-            # Register after ColumnsWatcher's initial fill so startup resolves
-            # targets once below instead of twice.
-            self._columns.add_rebuild_callback(self._on_columns_rebuilt)
+                self._mixer_controls = MixerControls(
+                    columns=self._columns,
+                    config=self._config,
+                    log=self._log_once,
+                )
 
-            # Adding or removing return tracks changes track.mixer_device.sends
-            # without firing song.tracks, so refresh targets on the next tick.
-            self._return_tracks_task = self._tasks.add(
-                task.run(self._on_return_tracks_refreshed)
-            )
-            self._return_tracks_task.kill()
-            self._on_return_tracks_changed.subject = self.song
+                # register_disconnectable() ensures SimpleControlSurface
+                # disconnects ColumnsWatcher automatically when unloading.
+                # ColumnsWatcher populates self._columns straight away and fires
+                # rebuild callbacks on later track/group changes via self._tasks.
+                self._columns_watcher = self.register_disconnectable(
+                    ColumnsWatcher(
+                        song=self.song,
+                        columns=self._columns,
+                        tasks=self._tasks,
+                        log=self._log_once,
+                    )
+                )
+                # Register after ColumnsWatcher's initial fill so startup resolves
+                # targets once below instead of twice.
+                self._columns.add_rebuild_callback(self._on_columns_rebuilt)
 
-            self._create_raw_cc_elements()
-            self._refresh_mixer_targets(columns_rebuilt=True)
+                # Adding or removing return tracks changes track.mixer_device.sends
+                # without firing song.tracks, so refresh targets on the next tick.
+                self._return_tracks_task = self._tasks.add(
+                    task.run(self._on_return_tracks_refreshed)
+                )
+                self._return_tracks_task.kill()
+                self._on_return_tracks_changed.subject = self.song
 
-        self._c_instance.log_message(f"[{SCRIPT_NAME}] Started.")
+                self._create_raw_cc_elements()
+                self._refresh_mixer_targets(columns_rebuilt=True)
+
+            self._c_instance.log_message(f"[{SCRIPT_NAME}] Started.")
+        except Exception:  # Never raise into Live.
+            self._log_once(f"Could not start:\n{traceback.format_exc()}")
 
     def _create_raw_cc_elements(self) -> None:
         """Create unmapped raw CC elements for every MX12 fader and pot.
@@ -116,6 +125,8 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
 
     def _refresh_mixer_targets(self, *, columns_rebuilt: bool) -> None:
         """Re-resolve fader/pot targets and re-attach parameter listeners."""
+        if self._mixer_controls is None:
+            return
         try:
             self._mixer_controls.refresh_targets(columns_rebuilt=columns_rebuilt)
             self._rebind_parameter_listeners()
@@ -131,7 +142,14 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
     def _on_return_tracks_changed(self) -> None:
         # Defer work onto the next tick so we never mutate state during a
         # Live notification burst.
-        self._return_tracks_task.restart()
+        try:
+            if self._return_tracks_task is not None:
+                self._return_tracks_task.restart()
+        except Exception:  # Never raise into Live.
+            self._log_once(
+                f"Unexpected error scheduling return-track refresh:\n"
+                f"{traceback.format_exc()}"
+            )
 
     def _on_return_tracks_refreshed(self) -> None:
         self._refresh_mixer_targets(columns_rebuilt=False)
@@ -148,6 +166,8 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
 
     @listens_group("value")
     def _on_parameter_value_changed(self, control: MixerControl) -> None:
+        # DeviceParameter.value notifications pass no value argument (unlike
+        # EncoderElement.value above), so only our identifier arrives here.
         # Listeners only update Python Pick-up state, never the Live Set.
         try:
             control.on_live_value_changed()
@@ -160,8 +180,10 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
     def disconnect(self) -> None:
         """Clean up tasks, listeners and controls when Live unloads the script."""
         try:
-            self._return_tracks_task.kill()
-            self._columns.remove_rebuild_callback(self._on_columns_rebuilt)
+            if self._return_tracks_task is not None:
+                self._return_tracks_task.kill()
+            if self._columns is not None:
+                self._columns.remove_rebuild_callback(self._on_columns_rebuilt)
             self._c_instance.log_message(f"[{SCRIPT_NAME}] Disconnected.")
         except Exception:  # Never raise into Live.
             self._log_once(

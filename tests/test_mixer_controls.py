@@ -250,16 +250,30 @@ class MixerControlsTests(unittest.TestCase):
         self.assertIn("PICKUP_MODE", logs[0])
         self.assertEqual(mixer.controls[0].pickup.mode, MODE_PICKUP)
 
-    def test_write_error_logs_and_resets_reentrancy_flag(self):
-        _, mixer, (t1, _, _), logs = self._build_setup(mode=MODE_JUMP)
+    def test_write_error_logs_disengages_pickup_and_resets_reentrancy_flag(self):
+        _, mixer, (t1, _, _), logs = self._build_setup(mode=MODE_PICKUP)
         fader1 = self._control_by_name(mixer, "MX12_Fader_1")
+
+        # Prime Hardware Position below Live (60), then fail on the crossing write.
+        self.assertFalse(fader1.on_hardware_value(20))
         t1.mixer_device.volume.fail_on_write = True
 
-        self.assertFalse(fader1.on_hardware_value(50))
+        self.assertFalse(fader1.on_hardware_value(80))
         self.assertEqual(len(logs), 1)
-        # Re-entrancy flag must have been cleared so a later external change
-        # still disengages Pick-up.
+        self.assertEqual(fader1.pickup.hardware_position, 80)
+        self.assertFalse(fader1.pickup.engaged)
+        self.assertAlmostEqual(t1.mixer_device.volume.value, 60 / 127)
+
+        # Once Live accepts writes again, moving on the same side of 60 must
+        # still wait for Pick-up rather than jumping.
         t1.mixer_device.volume.fail_on_write = False
+        self.assertFalse(fader1.on_hardware_value(90))
+        self.assertAlmostEqual(t1.mixer_device.volume.value, 60 / 127)
+
+        # Crossing 60 engages and writes; re-entrancy flag must have been
+        # cleared so a subsequent external change still disengages Pick-up.
+        self.assertTrue(fader1.on_hardware_value(50))
+        self.assertTrue(fader1.pickup.engaged)
         t1.mixer_device.volume.value = 10 / 127
         self.assertFalse(fader1.pickup.engaged)
 

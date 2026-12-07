@@ -177,7 +177,12 @@ class MixerControl:
         if not self.pickup.on_hardware_value(clamped, live_7bit):
             return False
 
-        return self.write_to_live(clamped)
+        if not self.write_to_live(clamped):
+            # Live did not accept the value, so disengage Pick-up rather than
+            # leaving it engaged out of sync with Live.
+            self.pickup.on_live_changed_externally()
+            return False
+        return True
 
     def write_to_live(self, midi_value: int) -> bool:
         """Write ``midi_value`` (0-127) to ``self.target`` under the re-entrancy guard."""
