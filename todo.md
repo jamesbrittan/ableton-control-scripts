@@ -191,17 +191,20 @@ Put together a throwaway "hello" script that:
 
 **Description:**
 - **Encoders:** `encode_label(idx0, text)`, `encode_value(idx0, value14)` and `encode_title(text)`, each returning `tuple[int, ...]` following the SysEx protocol table.
-- **Decoder:** `decode(midi_bytes) -> Message | None`, which recognises `04` Hello and `05` Recall press and returns `None` for anything else, including other manufacturers.
+- **Decoder:** `decode(midi_bytes) -> Message | None`, which recognises `04` Hello and `05` Recall press and returns `None` for anything else, including other manufacturers and input that isn't a sequence (such as `None`).
+- **Frame check:** `is_valid_frame(midi_bytes) -> bool`: starts `F0`, ends `F7`, and every byte between is 0x00–0x7F. T12 uses it on every outgoing message.
 - **Validation:**
-  - Text is cleaned with `labels.to_ascii` and cut (4 for labels, 15 for titles).
-  - `value14` is clamped to 0–16383 and split as `msb = v >> 7` and `lsb = v & 0x7F`.
+  - Text is cleaned with `labels.to_ascii`, stripped of surrounding spaces, and cut (4 for labels, 15 for titles) with no trailing space. Blank or whitespace-only text encodes as zero text bytes.
+  - `value14` (int or float) is clamped to 0–16383, rounded half up, and split as `msb = v >> 7` and `lsb = v & 0x7F`. Bools, NaN and non-numbers raise `ValueError`.
   - `idx0` must be 0–15, otherwise `ValueError`. That is a programming error, not a runtime state.
-- The manufacturer ID comes from a parameter that defaults to `0x7D`.
+- The manufacturer ID comes from a parameter that defaults to `0x7D`. A value outside 0x00–0x7F raises `ValueError` in every function, including `decode`.
 
 **Acceptance criteria**
 - [ ] A round-trip of the value bytes is tested.
 - [ ] No byte outside 0x00–0x7F appears between F0 and F7.
-- [ ] An empty label encodes as `F0 7D 01 idx F7`.
+- [ ] An empty or whitespace-only label encodes as `F0 7D 01 idx F7`.
+- [ ] Float values round half up (`100.7` → 101), not truncate.
+- [ ] `is_valid_frame` accepts every encoder output and rejects malformed frames.
 - [ ] `decode` ignores messages that are too short or have the wrong ID.
 
 **Depends on:** T1, T3.
