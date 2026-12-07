@@ -1,0 +1,53 @@
+# --- Project-specific ---
+
+# Local reference material (third-party code with no licence, vendor docs).
+# Never commit: it is not ours to redistribute.
+.reference/
+
+# Throwaway framework spike (todo.md T0) if kept outside remote_scripts/
+spike/
+
+# Copies of Live's Log.txt or MIDI monitor captures taken while debugging
+*.log
+*.syx
+
+# Folders Live creates if a test Set is saved inside the repo
+Backup/
+Ableton Project Info/
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- Lua ---
+# Minified output if generated locally (the OXI App minifies on upload)
+*.min.lua
+luac.out
+
+# --- macOS ---
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+
+# --- Editors ---
+.vscode/
+.idea/
+*.swp
+*~
+
+# --- Secrets and local settings (should never exist here, but just in case) ---
+.env
+.env.*
+.claude/settings.local.json
