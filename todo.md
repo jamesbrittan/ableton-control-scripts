@@ -258,14 +258,16 @@ Put together a throwaway "hello" script that:
 
 ## T6: MX12: Columns and track tracking
 
-**Files:** `remote_scripts/Faderfox_MX12_Mixer/columns.py` and `remote_scripts/Faderfox_MX12_Mixer/config.py`.
+**Files:** `remote_scripts/Faderfox_MX12_Mixer/columns.py` (pure), `columns_watcher.py` (Live listeners), `log_once.py` (pure) and `config.py`.
 
 **Description:**
 - **Columns 1–11** are the first 11 Top-level Tracks: `[t for t in song.tracks if not t.is_grouped][:11]`. **Column 12** is `song.master_track`.
-- `Columns` holds the current mapping and rebuilds on `song.tracks` changes (adds, deletes, reorders and grouping changes; *verify* that regrouping fires the `tracks` listener).
+- `Columns` (pure) holds the current mapping. `ColumnsWatcher` (`@listens` on `song.tracks` and `song.visible_tracks`, per docs/adr/0002) schedules `Columns.update()` on the next tick, so callbacks never run inside a Live notification and a burst of notifications costs one update. Rebuilds cover adds, deletes, reorders and grouping changes; *verify* that regrouping fires the `tracks` listener.
+- An unreadable or deleted track is skipped, never raised into Live.
 - Fewer than 11 Top-level Tracks leaves the missing Columns as `None`.
 - Folding or unfolding groups must not change the Columns.
-- Anything that depends on the Columns (T7–T9) gets a callback after a rebuild.
+- Anything that depends on the Columns (T7–T9) gets a callback after a rebuild. A failing callback is logged once (`log_once.OnceLogger`, `[Faderfox_MX12_Mixer]` prefix) and the others still run.
+- `load_config()` falls back per setting: an invalid value uses its default and returns an error message for the surface to log. The CC mappings fall back together, so a partial fallback can't create clashes. It never raises.
 
 **`config.py`**, documented inline, holds:
 - `MIDI_CHANNEL = 2` (1–16 as shown on the device; converted to 0–15 in code);
