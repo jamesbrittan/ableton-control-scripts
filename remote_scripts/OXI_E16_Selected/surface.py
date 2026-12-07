@@ -2,20 +2,22 @@
 
 Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Creates 16 absolute CC encoders with
-Live-native parameter mapping and feedback, and refreshes their assignments
-whenever the Selected Track changes.
+Live-native parameter mapping and feedback, watches Live's Song, Selected Track
+and Main Track via ``StructureWatcher``, and refreshes assignments in a single
+batched tick whenever relevant structure changes.
 """
 
 import traceback
 
 import Live
-from ableton.v2.base import listens, task
+from ableton.v2.base import task
 from ableton.v2.control_surface import MIDI_CC_TYPE, SimpleControlSurface
 from ableton.v2.control_surface.elements import EncoderElement
 
 from .config import DEFAULT_CONFIG, load_config
 from .log_once import OnceLogger
 from .mapping import apply_encoder_plan, build_encoder_plan
+from .watch import StructureWatcher
 
 
 class OXIE16SelectedSurface(SimpleControlSurface):
@@ -29,6 +31,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         self._config = DEFAULT_CONFIG
         self._encoders: dict[int, EncoderElement] = {}
         self._refresh_task = None
+        self._watcher: StructureWatcher | None = None
 
         try:
             config, errors = load_config()
@@ -47,7 +50,11 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 # Live notification (docs/adr/0002).
                 self._refresh_task = self._tasks.add(task.run(self.refresh))
                 self._refresh_task.kill()
-                self._on_selected_track_changed.subject = self.song.view
+                # register_disconnectable ensures super().disconnect() tears
+                # down all static and dynamic listeners on script unload.
+                self._watcher = self.register_disconnectable(
+                    StructureWatcher(self.song, self.schedule_refresh, log=self._log)
+                )
 
             self._log("Started.")
             self.refresh()
@@ -73,17 +80,29 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         if self._refresh_task is not None:
             self._refresh_task.restart()
 
-    @listens("selected_track")
-    def _on_selected_track_changed(self) -> None:
-        self.schedule_refresh()
+    def refresh_state(self) -> None:
+        """Re-sync mappings and listeners when Live reloads or MIDI ports change."""
+        try:
+            super().refresh_state()
+            self.schedule_refresh()
+        except Exception:  # Never raise into Live.
+            self._log(
+                f"Unexpected error during refresh_state:\n{traceback.format_exc()}"
+            )
 
     def refresh(self) -> None:
-        """Rebuild encoder-to-parameter bindings for the current Live state."""
+        """Rebuild listeners and encoder-to-parameter bindings for Live's state."""
         try:
+            selected_track = self.song.view.selected_track
+            main_track = self.song.master_track
+
+            if self._watcher is not None:
+                self._watcher.rebuild(selected_track, main_track)
+
             plan = build_encoder_plan(
                 sections=self._config.sections,
-                selected_track=self.song.view.selected_track,
-                main_track=self.song.master_track,
+                selected_track=selected_track,
+                main_track=main_track,
                 tag_prefix=self._config.tag_prefix,
             )
             for warning in plan.warnings:
@@ -101,11 +120,15 @@ class OXIE16SelectedSurface(SimpleControlSurface):
     def disconnect(self) -> None:
         """Release all mapped parameters cleanly before Live unloads the script."""
         try:
+            if self._refresh_task is not None:
+                self._refresh_task.kill()
             for encoder_num, encoder in self._encoders.items():
                 try:
                     encoder.release_parameter()
                 except Exception:  # Keep releasing the others.
-                    self._log(f"Encoder {encoder_num} could not be released on disconnect")
+                    self._log(
+                        f"Encoder {encoder_num} could not be released on disconnect"
+                    )
             self._log("Disconnected.")
         finally:
             super().disconnect()
