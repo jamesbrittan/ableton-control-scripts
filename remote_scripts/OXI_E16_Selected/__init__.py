@@ -7,4 +7,6 @@ def create_instance(c_instance):
     The surface implementation is imported lazily so pure logic modules in
     this package can be imported and unit-tested outside Live.
     """
-    return None
+    from .surface import OXIE16SelectedSurface
+
+    return OXIE16SelectedSurface(c_instance=c_instance)
