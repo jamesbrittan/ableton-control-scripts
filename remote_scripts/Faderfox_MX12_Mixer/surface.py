@@ -2,9 +2,11 @@
 
 Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Receives raw unmapped CCs from the MX12
-faders and pots (never sending fader/pot feedback back to the controller; see
-``docs/adr/0001-mx12-hardware-is-truth.md``) and routes them through
-``MixerControls`` and ``PickupControl``.
+faders, pots and recall encoder push (never sending fader/pot feedback back to
+the controller; see ``docs/adr/0001-mx12-hardware-is-truth.md``), routes faders
+and pots through ``MixerControls`` and ``PickupControl``, and exposes Hardware
+Recall both locally (double press on ``RECALL_PUSH_CC``) and across scripts via
+``Faderfox_MX12_Mixer.hardware_recall()``.
 """
 
 import traceback
@@ -14,11 +16,18 @@ from ableton.v2.base import listens, listens_group, liveobj_valid, task
 from ableton.v2.control_surface import MIDI_CC_TYPE, SimpleControlSurface
 from ableton.v2.control_surface.elements import EncoderElement
 
+from . import _clear_active_instance, _set_active_instance
 from .columns import Columns
 from .columns_watcher import ColumnsWatcher
 from .config import DEFAULT_CONFIG, MixerConfig, load_config
 from .log_once import SCRIPT_NAME, OnceLogger
 from .mixer_controls import MixerControl, MixerControls
+from .recall import (
+    RecallPushHandler,
+    RecallResult,
+    format_recall_summary,
+    run_hardware_recall,
+)
 
 
 class FaderfoxMX12MixerSurface(SimpleControlSurface):
@@ -33,6 +42,8 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
         self._columns: Columns | None = None
         self._columns_watcher: ColumnsWatcher | None = None
         self._mixer_controls: MixerControls | None = None
+        self._recall_push_handler: RecallPushHandler | None = None
+        self._recall_push_element: EncoderElement | None = None
         self._return_tracks_task = None
         self._raw_elements: list[EncoderElement] = []
 
@@ -53,6 +64,11 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 self._mixer_controls = MixerControls(
                     columns=self._columns,
                     config=self._config,
+                    log=self._log_once,
+                )
+                self._recall_push_handler = RecallPushHandler(
+                    double_press_seconds=self._config.double_press_seconds,
+                    on_recall=self.hardware_recall,
                     log=self._log_once,
                 )
 
@@ -81,8 +97,10 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 self._on_return_tracks_changed.subject = self.song
 
                 self._create_raw_cc_elements()
+                self._create_recall_push_element()
                 self._refresh_mixer_targets(columns_rebuilt=True)
 
+            _set_active_instance(self)
             self._c_instance.log_message(f"[{SCRIPT_NAME}] Started.")
         except Exception:  # Never raise into Live.
             self._log_once(f"Could not start:\n{traceback.format_exc()}")
@@ -113,6 +131,23 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
         # the second argument of _on_control_cc_value(value, control).
         self._on_control_cc_value.replace_subjects(elements, identifiers=controls)
 
+    def _create_recall_push_element(self) -> None:
+        """Create the unmapped raw CC element for the MX12 recall encoder push.
+
+        Uses ``EncoderElement(..., is_feedback_enabled=False)`` rather than
+        ``ButtonElement`` so Live never sends LED reset messages to the encoder
+        push CC (see ADR 0002).
+        """
+        self._recall_push_element = EncoderElement(
+            MIDI_CC_TYPE,
+            self._config.midi_channel_index,
+            self._config.recall_push_cc,
+            Live.MidiMap.MapMode.absolute,
+            is_feedback_enabled=False,
+            name="MX12_Recall_Push",
+        )
+        self._on_recall_push_value.subject = self._recall_push_element
+
     def _rebind_parameter_listeners(self) -> None:
         """Attach ``DeviceParameter.value`` listeners for all active targets."""
         targets = []
@@ -134,6 +169,26 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
             self._log_once(
                 f"Unexpected error refreshing mixer targets:\n{traceback.format_exc()}"
             )
+
+    def hardware_recall(self) -> RecallResult:
+        """Force every known MX12 Hardware Position onto Live, skipping automation."""
+        if self._mixer_controls is None:
+            return RecallResult(applied=0, skipped_unknown=0, skipped_automated=0)
+        try:
+            result = run_hardware_recall(
+                self._mixer_controls.controls, log=self._log_once
+            )
+            # Log every intentional Hardware Recall directly (not via OnceLogger)
+            # so repeated recalls with identical counts still appear in Log.txt.
+            self._c_instance.log_message(
+                f"[{SCRIPT_NAME}] {format_recall_summary(result)}"
+            )
+            return result
+        except Exception:  # Never raise into Live.
+            self._log_once(
+                f"Unexpected error during Hardware Recall:\n{traceback.format_exc()}"
+            )
+            return RecallResult(applied=0, skipped_unknown=0, skipped_automated=0)
 
     def _on_columns_rebuilt(self) -> None:
         self._refresh_mixer_targets(columns_rebuilt=True)
@@ -164,6 +219,18 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 f"{traceback.format_exc()}"
             )
 
+    @listens("value")
+    def _on_recall_push_value(self, value: int) -> None:
+        if self._recall_push_handler is None:
+            return
+        try:
+            self._recall_push_handler.on_cc_value(value)
+        except Exception:  # Never raise into Live.
+            self._log_once(
+                f"Unexpected error handling recall push CC "
+                f"{self._config.recall_push_cc}:\n{traceback.format_exc()}"
+            )
+
     @listens_group("value")
     def _on_parameter_value_changed(self, control: MixerControl) -> None:
         # DeviceParameter.value notifications pass no value argument (unlike
@@ -190,4 +257,5 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 f"Unexpected error during disconnect:\n{traceback.format_exc()}"
             )
         finally:
+            _clear_active_instance(self)
             super().disconnect()
