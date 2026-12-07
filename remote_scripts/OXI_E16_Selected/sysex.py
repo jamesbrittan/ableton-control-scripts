@@ -12,6 +12,7 @@ pure ``labels`` module (never ``Live`` or ``ableton``) so it can be
 unit-tested outside Live.
 """
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -33,6 +34,8 @@ MAX_ENCODER_INDEX = 15
 VALUE14_MIN = 0
 VALUE14_MAX = 16383
 _MIDI_DATA_MAX = 0x7F
+# Incoming E16 -> Live messages have no payload: F0 <mfr> <cmd> F7.
+_INCOMING_MESSAGE_LEN = 4
 
 
 class MessageKind(Enum):
@@ -61,9 +64,14 @@ def _is_plain_int(value: object) -> bool:
 
 
 def _validate_encoder_index(idx0: int) -> None:
-    """Ensure ``idx0`` is an integer 0-15; raise ``ValueError`` otherwise."""
+    """Ensure ``idx0`` is a valid 0-based encoder index; raise ``ValueError`` otherwise."""
     if not (_is_plain_int(idx0) and MIN_ENCODER_INDEX <= idx0 <= MAX_ENCODER_INDEX):
-        raise ValueError(f"Encoder index must be an integer 0-15 (got {idx0!r})")
+        # ``!r`` formats the value with repr(), so the message shows e.g. '3'
+        # (a string) differently from 3 (an int).
+        raise ValueError(
+            f"Encoder index must be an integer {MIN_ENCODER_INDEX}-{MAX_ENCODER_INDEX}"
+            f" (got {idx0!r})"
+        )
 
 
 def _validate_manufacturer_id(manufacturer_id: int) -> None:
@@ -75,8 +83,14 @@ def _validate_manufacturer_id(manufacturer_id: int) -> None:
 
 
 def _encode_text_bytes(text: str, max_len: int) -> tuple[int, ...]:
-    """Normalise ``text`` to printable ASCII, cut to ``max_len``, return byte values."""
-    cleaned = to_ascii(text)[:max_len]
+    """Normalise ``text`` to printable ASCII, cut to ``max_len``, return byte values.
+
+    Surrounding spaces are stripped before and after cutting, so blank text
+    becomes zero bytes (the protocol's "blank Label") and a cut never leaves
+    a trailing space on the OLED.
+    """
+    cleaned = to_ascii(text).strip()[:max_len].rstrip()
+    # ord() turns each character into its byte value, e.g. ord("A") == 0x41.
     return tuple(ord(ch) for ch in cleaned)
 
 
@@ -89,18 +103,30 @@ def encode_label(
     _validate_encoder_index(idx0)
     _validate_manufacturer_id(manufacturer_id)
     text_bytes = _encode_text_bytes(text, LABEL_MAX_LEN)
+    # ``*text_bytes`` unpacks the tuple's items in place, giving one flat tuple.
     return (SYSEX_START, manufacturer_id, CMD_LABEL, idx0, *text_bytes, SYSEX_END)
 
 
 def encode_value(
     idx0: int,
-    value14: int,
+    value14: int | float,
     manufacturer_id: int = DEFAULT_MANUFACTURER_ID,
 ) -> tuple[int, ...]:
-    """Encode a ``02`` 14-bit Value SysEx message for 0-based encoder ``idx0``."""
+    """Encode a ``02`` 14-bit Value SysEx message for 0-based encoder ``idx0``.
+
+    ``value14`` may be an int or a float (callers scale a parameter's position
+    to 0-16383). It is clamped to 0-16383, then rounded half up, so a scaled
+    value never reads low. Bools, NaN and non-numbers raise ``ValueError``.
+    """
     _validate_encoder_index(idx0)
     _validate_manufacturer_id(manufacturer_id)
-    clamped = max(VALUE14_MIN, min(VALUE14_MAX, int(value14)))
+    is_number = isinstance(value14, (int, float)) and not isinstance(value14, bool)
+    if not is_number or math.isnan(value14):
+        raise ValueError(f"Value must be an int or float number (got {value14!r})")
+    # max(lo, min(hi, x)) clamps x into the range lo..hi.
+    bounded = max(VALUE14_MIN, min(VALUE14_MAX, value14))
+    # floor(x + 0.5) rounds half up (Python's round() would round 0.5 to even).
+    clamped = math.floor(bounded + 0.5)
     # MIDI SysEx data bytes must be 7-bit (0-127): shift right by 7 for the
     # high byte (MSB) and mask with 0x7F for the low 7 bits (LSB).
     msb = clamped >> 7
@@ -115,15 +141,39 @@ def encode_title(
     """Encode a ``03`` Title SysEx message (at most 15 ASCII bytes)."""
     _validate_manufacturer_id(manufacturer_id)
     text_bytes = _encode_text_bytes(text, TITLE_MAX_LEN)
+    # ``*text_bytes`` unpacks the tuple's items in place, giving one flat tuple.
     return (SYSEX_START, manufacturer_id, CMD_TITLE, *text_bytes, SYSEX_END)
 
 
+def is_valid_frame(midi_bytes: object) -> bool:
+    """Return True if ``midi_bytes`` is a well-formed SysEx message.
+
+    Checks the framing (starts ``F0``, ends ``F7``, at least one byte between)
+    and that every byte between is a 7-bit MIDI data byte (0x00-0x7F). Use it
+    to check any outgoing message before sending (todo.md T12).
+    """
+    if not isinstance(midi_bytes, Sequence) or len(midi_bytes) < 3:
+        return False
+    if midi_bytes[0] != SYSEX_START or midi_bytes[-1] != SYSEX_END:
+        return False
+    # all() is True only if every byte between the framing bytes passes.
+    return all(
+        _is_plain_int(byte) and 0 <= byte <= _MIDI_DATA_MAX for byte in midi_bytes[1:-1]
+    )
+
+
 def decode(
-    midi_bytes: Sequence[int],
+    midi_bytes: object,
     manufacturer_id: int = DEFAULT_MANUFACTURER_ID,
 ) -> Message | None:
-    """Decode an incoming E16 SysEx message, returning ``None`` if unrecognised."""
-    if len(midi_bytes) != 4:
+    """Decode an incoming E16 SysEx message, returning ``None`` if unrecognised.
+
+    Anything that is not a sequence of bytes (including ``None``) is also
+    unrecognised. An invalid ``manufacturer_id`` is a programming error and
+    raises ``ValueError``, matching the encoders.
+    """
+    _validate_manufacturer_id(manufacturer_id)
+    if not isinstance(midi_bytes, Sequence) or len(midi_bytes) != _INCOMING_MESSAGE_LEN:
         return None
     if midi_bytes[0] != SYSEX_START or midi_bytes[-1] != SYSEX_END:
         return None

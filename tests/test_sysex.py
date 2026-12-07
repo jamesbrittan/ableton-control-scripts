@@ -23,6 +23,7 @@ from OXI_E16_Selected.sysex import (  # noqa: E402
     encode_label,
     encode_title,
     encode_value,
+    is_valid_frame,
 )
 
 
@@ -68,6 +69,7 @@ class SysExEncodingTests(unittest.TestCase):
     def test_title_cleaned_to_ascii_and_cut_to_fifteen_bytes(self):
         msg = encode_title("Café Bassline Deluxe Extra")
         self._assert_valid_sysex_frame(msg)
+        # bytes(...).decode("ascii") turns the payload byte values back into text.
         payload = bytes(msg[3:-1]).decode("ascii")
         self.assertEqual(payload, "Cafe Bassline D")
         self.assertEqual(len(payload), 15)
@@ -91,6 +93,48 @@ class SysExEncodingTests(unittest.TestCase):
                 msb, lsb = msg[4], msg[5]
                 reconstructed = (msb << 7) | lsb
                 self.assertEqual(reconstructed, expected)
+
+    def test_blank_text_encodes_as_zero_text_bytes(self):
+        # Protocol: "zero ASCII bytes = blank label". Whitespace-only text
+        # must not be sent as a space byte.
+        for text in ("", "   ", "\t\n"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    encode_label(2, text),
+                    (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_LABEL, 2, SYSEX_END),
+                )
+                self.assertEqual(
+                    encode_title(text),
+                    (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_TITLE, SYSEX_END),
+                )
+
+    def test_text_is_stripped_and_cut_without_trailing_space(self):
+        msg = encode_label(0, "  Ab cd  ")
+        self.assertEqual(bytes(msg[4:-1]).decode("ascii"), "Ab c")
+        msg = encode_label(0, "Abc def")
+        self.assertEqual(bytes(msg[4:-1]).decode("ascii"), "Abc")
+
+    def test_value_floats_are_rounded_half_up_not_truncated(self):
+        for raw_value, expected in (
+            (100.7, 101),
+            (100.5, 101),
+            (100.49, 100),
+            (0.5, 1),
+            (-0.4, 0),
+            (16382.6, 16383),
+            (float("inf"), 16383),
+            (float("-inf"), 0),
+        ):
+            with self.subTest(raw_value=raw_value):
+                msg = encode_value(0, raw_value)
+                self.assertTrue(is_valid_frame(msg))
+                self.assertEqual((msg[4] << 7) | msg[5], expected)
+
+    def test_invalid_value_raises_value_error(self):
+        for bad in (True, False, "5", None, float("nan")):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    encode_value(0, bad)
 
     def test_custom_manufacturer_id_supported(self):
         msg = encode_label(1, "HPF", manufacturer_id=0x42)
@@ -120,7 +164,44 @@ class SysExEncodingTests(unittest.TestCase):
                     encode_title("Main", manufacturer_id=bad_id)
 
 
+class FrameValidationTests(unittest.TestCase):
+    def test_every_encoder_output_is_a_valid_frame(self):
+        for msg in (
+            encode_label(0, "Cutoff"),
+            encode_label(15, ""),
+            encode_value(7, 8192),
+            encode_title("Bass"),
+            encode_title(""),
+        ):
+            with self.subTest(msg=msg):
+                self.assertTrue(is_valid_frame(msg))
+
+    def test_rejects_malformed_frames(self):
+        for bad in (
+            None,
+            "F07D04F7",
+            (),
+            (SYSEX_START, SYSEX_END),
+            (0x00, 0x7D, 0x04, SYSEX_END),
+            (SYSEX_START, 0x7D, 0x04, 0x00),
+            (SYSEX_START, 0x7D, 0x80, SYSEX_END),
+            (SYSEX_START, 0x7D, -1, SYSEX_END),
+            (SYSEX_START, 0x7D, True, SYSEX_END),
+        ):
+            with self.subTest(bad=bad):
+                self.assertFalse(is_valid_frame(bad))
+
+
 class SysExDecodingTests(unittest.TestCase):
+    def test_non_sequence_input_returns_none(self):
+        for bad in (None, 42, 3.5):
+            with self.subTest(bad=bad):
+                self.assertIsNone(decode(bad))
+
+    def test_invalid_manufacturer_id_for_decode_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            decode((SYSEX_START, 0x80, CMD_HELLO, SYSEX_END), manufacturer_id=0x80)
+
     def test_decodes_hello_and_recall_press(self):
         self.assertEqual(
             decode((SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_HELLO, SYSEX_END)),
