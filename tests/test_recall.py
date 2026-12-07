@@ -1,6 +1,5 @@
-"""Unit tests for Faderfox_MX12_Mixer.recall and package hardware_recall()."""
+"""Unit tests for Faderfox_MX12_Mixer.recall."""
 
-import importlib
 import math
 import unittest
 
@@ -10,7 +9,6 @@ import tests
 # sys.path when `python3 -m unittest discover tests` runs from the repo root.
 assert tests
 
-import Faderfox_MX12_Mixer  # noqa: E402
 from Faderfox_MX12_Mixer.columns import Columns  # noqa: E402
 from Faderfox_MX12_Mixer.config import DEFAULT_CONFIG  # noqa: E402
 from Faderfox_MX12_Mixer.mixer_controls import (  # noqa: E402
@@ -379,58 +377,6 @@ class RecallPushHandlerTests(unittest.TestCase):
                 )
                 self.assertEqual(len(logs), 1)
                 self.assertIn("DOUBLE_PRESS_SECONDS", logs[0])
-
-
-class PackageHardwareRecallTests(unittest.TestCase):
-    def setUp(self) -> None:
-        # Ensure module state starts clean and is always restored after each test.
-        Faderfox_MX12_Mixer._active_instance = None
-        self.addCleanup(setattr, Faderfox_MX12_Mixer, "_active_instance", None)
-
-    def test_cross_script_import_returns_none_when_no_instance_active(self):
-        pkg = importlib.import_module("Faderfox_MX12_Mixer")
-        self.assertIsNone(pkg.hardware_recall())
-
-    def test_cross_script_import_calls_active_instance_and_clears_on_disconnect(self):
-        expected = RecallResult(applied=12, skipped_unknown=2, skipped_automated=1)
-
-        class _FakeSurface:
-            def __init__(self) -> None:
-                self.calls = 0
-
-            def hardware_recall(self) -> RecallResult:
-                self.calls += 1
-                return expected
-
-        surface = _FakeSurface()
-        Faderfox_MX12_Mixer._set_active_instance(surface)
-
-        pkg = importlib.import_module("Faderfox_MX12_Mixer")
-        self.assertEqual(pkg.hardware_recall(), expected)
-        self.assertEqual(surface.calls, 1)
-
-        Faderfox_MX12_Mixer._clear_active_instance(surface)
-        self.assertIsNone(pkg.hardware_recall())
-
-    def test_clearing_old_instance_does_not_clear_newer_instance(self):
-        first_result = RecallResult(applied=1, skipped_unknown=0, skipped_automated=0)
-        second_result = RecallResult(applied=2, skipped_unknown=0, skipped_automated=0)
-
-        class _FakeSurface:
-            def __init__(self, result: RecallResult) -> None:
-                self._result = result
-
-            def hardware_recall(self) -> RecallResult:
-                return self._result
-
-        first = _FakeSurface(first_result)
-        second = _FakeSurface(second_result)
-
-        Faderfox_MX12_Mixer._set_active_instance(first)
-        Faderfox_MX12_Mixer._set_active_instance(second)
-        Faderfox_MX12_Mixer._clear_active_instance(first)
-
-        self.assertEqual(Faderfox_MX12_Mixer.hardware_recall(), second_result)
 
 
 if __name__ == "__main__":

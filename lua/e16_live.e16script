@@ -17,8 +17,7 @@
 --   slots.update(index, text)
 
 local LIVE_PAGE = 1
--- Output 3 = USB1 in the v1.1.0 API reference; verify on hardware (set to 0
--- to broadcast to all outputs if USB1 does not reach Live).
+-- Output 3 = USB1 ("OXI E16 (Port 1)" on macOS; verified on hardware).
 local USB_OUT = 3
 local MFR = 0x7D
 
@@ -89,8 +88,7 @@ function controller.onSysex(bytes)
         local idx0 = bytes[4]
         if idx0 >= 0 and idx0 < NUM_ENCODERS then
             local label = decode_ascii(bytes, 5, len - 1)
-            -- verify: confirm on hardware that "" blanks the OLED slot rather
-            -- than showing the default abbr; switch to " " if needed.
+            -- Empty string "" blanks the OLED slot (verified on hardware).
             slots.update(idx0 + 1, label)
         end
     elseif cmd == CMD_TITLE then

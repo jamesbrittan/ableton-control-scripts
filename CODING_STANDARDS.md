@@ -14,7 +14,7 @@ The **rules** below are firm: breaking one is a defect. The **smells** further d
 ### Environment
 
 - **Target Ableton Live 12 on macOS and Live's bundled Python 3.11.** Write Python 3.11 syntax as it is (`int | None`, `match`), with no compatibility imports such as `from __future__ import annotations`.
-- **One Remote Script per controller**, each in its own folder under `remote_scripts/`, each going in its own Control Surface slot in Live. Python packages are not shared between the two scripts. The one sanctioned way for one script to call the other is the documented `hardware_recall()` entry point.
+- **One Remote Script per controller**, each in its own folder under `remote_scripts/`, each going in its own Control Surface slot in Live. Python packages are not shared between the two scripts, and neither script calls into the other.
 - **Use only the standard library.** Tests use `unittest` and run from the repo root with `python3 -m unittest discover tests`.
 
 ### Structure

@@ -11,7 +11,6 @@ assert tests
 from OXI_E16_Selected.sysex import (  # noqa: E402
     CMD_HELLO,
     CMD_LABEL,
-    CMD_RECALL_PRESS,
     CMD_TITLE,
     CMD_VALUE,
     DEFAULT_MANUFACTURER_ID,
@@ -202,14 +201,10 @@ class SysExDecodingTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             decode((SYSEX_START, 0x80, CMD_HELLO, SYSEX_END), manufacturer_id=0x80)
 
-    def test_decodes_hello_and_recall_press(self):
+    def test_decodes_hello(self):
         self.assertEqual(
             decode((SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_HELLO, SYSEX_END)),
             Message(kind=MessageKind.HELLO),
-        )
-        self.assertEqual(
-            decode((SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_RECALL_PRESS, SYSEX_END)),
-            Message(kind=MessageKind.RECALL_PRESS),
         )
 
     def test_decodes_with_custom_manufacturer_id(self):
@@ -237,6 +232,7 @@ class SysExDecodingTests(unittest.TestCase):
                 CMD_LABEL,
                 SYSEX_END,
             ),  # outgoing cmd
+            (SYSEX_START, DEFAULT_MANUFACTURER_ID, 0x05, SYSEX_END),  # unknown cmd
             (SYSEX_START, DEFAULT_MANUFACTURER_ID, 0x06, SYSEX_END),  # unknown cmd
             (
                 SYSEX_START,

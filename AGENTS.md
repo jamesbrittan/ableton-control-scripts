@@ -11,8 +11,8 @@ Ableton Live 12 Remote Scripts (Python) for a Faderfox MX12 and an OXI E16, plus
 ## Repository layout
 
 - `remote_scripts/Faderfox_MX12_Mixer/` — MX12 Remote Script (Columns 1–12 global mixer, Pick-up, Mute/Select Rows, Hardware Recall).
-- `remote_scripts/OXI_E16_Selected/` — E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, recall trigger).
-- `lua/` — OXI E16 companion Lua scene script(s).
+- `remote_scripts/OXI_E16_Selected/` — E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title).
+- `lua/` — OXI E16 companion Lua scene script (`e16_live.e16script`).
 - `tests/` — `unittest` suite for all pure Python modules (`tests/__init__.py` adds `remote_scripts/` to `sys.path`).
 - `docs/adr/` — Architecture Decision Records (`0001-mx12-hardware-is-truth.md`, `0002-framework-choice.md`).
 - `docs/agents/` — Conventions for issue tracking, triage labels and domain docs.
@@ -21,15 +21,14 @@ Ableton Live 12 Remote Scripts (Python) for a Faderfox MX12 and an OXI E16, plus
 ## Architecture and conventions
 
 - **Pure vs Live split:** Put logic that works on plain data or stubs in a pure module (stdlib + sibling pure modules in the same script folder only, never `Live` or `ableton`) with unit tests, and keep `ableton.v2` wrappers thin (for example `columns.py` + `columns_watcher.py`, `mapping.py` + `surface.py`, `watch_targets.py` + `watch.py`).
-- **Two independent scripts:** Never share a Python package between `Faderfox_MX12_Mixer` and `OXI_E16_Selected`. Small utilities (`log_once.py`, `double_press.py`) are deliberately duplicated in each script folder (`tests/test_double_press.py` checks that both `double_press.py` copies stay identical). The only sanctioned cross-script call is `Faderfox_MX12_Mixer.hardware_recall()`.
+- **Two independent scripts:** Never share a Python package or cross-script calls between `Faderfox_MX12_Mixer` and `OXI_E16_Selected`. Live 12 silently ignores parameter writes made directly from another Control Surface's MIDI callback, so each script only controls its own device. Small utilities (`log_once.py`) are deliberately duplicated in each script folder (`tests/test_e16_config.py` checks that both `log_once.py` copies stay in step).
 - **Config validation:** Each script's `config.py` defines `DEFAULT_CONFIG` with literal factory values (never referencing the user-editable module constants). `load_config()` validates each setting independently, falls back per setting (or as a coupled group, such as CC lists that must not collide), logs once per problem via `OnceLogger`, and never raises. Tests execute a copy of edited `config.py` source to verify user-edit behaviour.
 - **Test imports:** Put `import tests; assert tests` before importing from `Faderfox_MX12_Mixer` or `OXI_E16_Selected` (with `# noqa: E402` on the package imports) so formatters do not reorder `import tests` below them.
 - **Live 12 API quirks:**
   - Compare Live objects with `==`, not `is`: Boost.Python can return distinct wrapper instances for the same underlying Track.
   - Check liveness with `ableton.v2.base.liveobj_valid` (or `obj != None` in pure modules): deleted Live objects compare equal to `None`.
-  - Confirmed observable in Live 12 LOM docs: `Song.View.selected_track`, `Song.tracks`, `Song.visible_tracks`, `Song.return_tracks`, `Track.devices`, `Track.name`, `Track.mute`, `RackDevice.chains`, `RackDevice.visible_macro_count`, `Chain.devices`, `DeviceParameter.value`.
-  - *Verify on real Live 12:* `DeviceParameter.name` exposes `add_name_listener` in Live 12's Python API (`midiremotescripts.structure-void.com`) but is listed as get-only in Cycling '74's Max LOM docs; guard dynamic listeners with `ableton.v2.base.has_event`.
-- **Lua scripts:** Syntax-check with `luac -p` and keep well under the 4,000-byte minified limit.
+  - Confirmed observable in Live 12 (LOM docs + verified on Live 12.4): `Song.View.selected_track`, `Song.tracks`, `Song.visible_tracks`, `Song.return_tracks`, `Track.devices`, `Track.name`, `Track.mute`, `RackDevice.chains`, `RackDevice.visible_macro_count`, `Chain.devices`, `DeviceParameter.value`, `DeviceParameter.name` (still guarded with `ableton.v2.base.has_event`).
+- **Lua scripts:** The OXI App requires the `.e16script` extension (plain Lua text). Syntax-check with `luac -p` and keep well under the 4,000-byte minified limit.
 
 ## Workflow and pull requests
 

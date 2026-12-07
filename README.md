@@ -5,7 +5,7 @@ Vibe coded, not serious work. Expect mistakes.
 Two Ableton Live 12 Remote Scripts (plus a companion Lua script for the OXI E16) designed to work alongside an Ableton Push 3 in a fixed 12-Column Live Set:
 
 - **`Faderfox_MX12_Mixer`** gives global mixer control across the first 11 Top-level Tracks and the Main Track, with hardware-truth Pick-up, Mute Row and Select Row LED feedback, and Hardware Recall.
-- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx and a double-press Hardware Recall trigger.
+- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx.
 
 See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide and the codebase.
 
@@ -20,7 +20,6 @@ See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide 
 | 1–8 | `selected_tagged` | Tagged Parameters on the Selected Track | Blank when the Selected Track is the Main Track |
 | 9–12 | `main_tagged` | Tagged Parameters on the Main Track | Always shown, whatever track is selected |
 | 13–16 | `selected_sends` | Sends A–D of the Selected Track | Blank where a return track does not exist (the Main Track has no sends) |
-| Encoder 16 push | Hardware Recall trigger | Double-press Hardware Recall on the MX12 | Shows `RECALL?` on first press, then `Recalled <n>` / `No MX12` / `Recall error` |
 
 ### Default Faderfox MX12 layout
 
@@ -44,7 +43,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they remain free for Live's o
 
 - **Ableton Live 12** (Suite or Standard) on **macOS**
 - **Faderfox MX12**
-- **OXI E16** running **firmware 1.0.1 or later** with Lua scripting support, plus the **OXI App** for loading the scene and Lua script
+- **OXI E16** running **firmware 1.0.1 or later** with Lua scripting support, plus the **OXI App** for loading the scene and `.e16script` Lua script
 - **Ableton Push 3** (optional — works alongside both scripts automatically through Live's normal track selection)
 
 ---
@@ -91,8 +90,8 @@ Assign one Control Surface slot per controller:
 
 | Control Surface | Input | Output |
 | --- | --- | --- |
-| `Faderfox_MX12_Mixer` | Faderfox MX12 port | Faderfox MX12 port |
-| `OXI_E16_Selected` | OXI E16 **USB1** port | OXI E16 **USB1** port |
+| `Faderfox_MX12_Mixer` | `Faderfox MX12` | `Faderfox MX12` |
+| `OXI_E16_Selected` | `OXI E16 (Port 1)` | `OXI E16 (Port 1)` |
 | Push 3 (if used) | Keeps its own slot | Keeps its own slot |
 
 ### MIDI Ports
@@ -101,8 +100,8 @@ In the **MIDI Ports** table further down the same settings page, set both device
 
 | Port | Track | Sync | Remote |
 | --- | --- | --- | --- |
-| MX12 Input & Output | **Off** | Off | **On** |
-| E16 USB1 Input & Output | **Off** | Off | **On** |
+| `Faderfox MX12` Input & Output | **Off** | Off | **On** |
+| `OXI E16 (Port 1)` Input & Output | **Off** | Off | **On** |
 
 - **Remote On** lets the Remote Scripts receive controller MIDI and send LED / SysEx feedback.
 - **Track Off** prevents mixer and encoder CCs from being recorded into MIDI clips or forwarded to instruments.
@@ -111,17 +110,26 @@ In the **MIDI Ports** table further down the same settings page, set both device
 
 ## 5. MX12 setup 2
 
-Configure **setup 2** on the Faderfox MX12 on **MIDI channel 2** as follows:
+Select **Setup 2** on the Faderfox MX12 and configure it on **MIDI channel 2** as follows:
 
 | Control group | Channel | CC numbers | Mode | Values / LED mode |
 | --- | --- | --- | --- | --- |
-| Top pots 1–12 | 2 | 1–12 (1–11 used; 12 free) | **jump** | 0–127 |
-| Bottom pots 1–12 | 2 | 13–24 (13–23 used; 24 free) | **jump** | 0–127 |
-| Faders 1–12 | 2 | 25–36 | **jump** | 0–127 |
+| Top pots 1–12 | 2 | 1–12 (1–11 used; 12 free) | **jump** (`JUmp`) | 0–127 |
+| Bottom pots 1–12 | 2 | 13–24 (13–23 used; 24 free) | **jump** (`JUmp`) | 0–127 |
+| Faders 1–12 | 2 | 25–36 | **jump** (`JUmp`) | 0–127 |
 | Grey buttons 1–12 (Mute Row) | 2 | 37–48 (37–47 used; 48 free) | Momentary (`btn`) | 127 on press, 0 on release; LED mode **EHt** |
 | Green buttons 1–12 (Select Row) | 2 | 49–60 | Momentary (`btn`) | 127 on press, 0 on release; LED mode **EHt** |
 | Encoder turn | 2 | 61 (unclaimed) | Any | Free for Live MIDI Map |
 | Encoder push | 2 | 62 | Momentary (`btn`) | 127 on press, 0 on release |
+
+### Setting button rows to `btn` + `EHt` on the MX12
+
+1. **Enter Edit Mode:** Hold **Shift** (red) + press **Blue** (yellow Edit LED blinks).
+2. **Grey row (Mute Row):** Hold **Blue** + press **grey button 1** (`b01c`):
+   - Press **Green 4**, turn the encoder to **`btn`**, then **hold Green 4** until the running bars appear to copy `btn` to all 12 grey buttons.
+   - Press **Green 2**, turn the encoder to **`EHt`**, then **hold Green 2** until the running bars appear to copy `EHt` to all 12 grey buttons.
+3. **Green row (Select Row):** Hold **Blue** + press **green button 1** (`b01d`), then repeat the same **Green 4 → `btn`** and **Green 2 → `EHt`** row-copy steps.
+4. **Exit & save:** Hold **Shift** + press **Blue** (Edit LED stops blinking; changes save automatically to Setup 2).
 
 ### Why faders and pots must be in jump mode
 
@@ -131,7 +139,7 @@ Faderfox's own quick-start guide recommends putting faders and pots in *snap* mo
 
 - Because Live cannot read physical fader positions on startup, each fader and pot starts with an *unknown* Hardware Position until it moves or is reported.
 - **Press `shift + green 12` on the MX12 once after starting Live** to send a snapshot that tells the script where all your physical faders and pots are sitting.
-- Whenever you want Live to jump back to match your physical MX12 controls, **double-press the MX12 encoder push (CC 62)** or **double-press encoder 16 on the E16** within `0.4` seconds. Hardware Recall pushes every known Hardware Position onto Live while skipping unknown controls and any automated parameters (so automation is never silently overridden).
+- Whenever you want Live to jump back to match your physical MX12 controls, **double-press the MX12 encoder push (CC 62)** within `0.4` seconds. Hardware Recall pushes every known Hardware Position onto Live while skipping unknown controls and any automated parameters (so automation is never silently overridden).
 
 ---
 
@@ -144,12 +152,7 @@ Set up a scene for Ableton Live in the **OXI App**:
    - MIDI channel: **1**
    - CC numbers: **1–16** (encoder 1 → CC 1, …, encoder 16 → CC 16)
    - Range: **0–127**
-2. Configure **encoder 16 push** as a momentary CC sending **CC 100** on **channel 1** (value `127` on press, `0` on release).
-3. Attach [`lua/e16_live.lua`](lua/e16_live.lua) to the scene. This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
-
-### When to use the fallback Lua script instead
-
-If testing on your E16 (see [Things to check on your hardware](#10-things-to-check-on-your-hardware)) shows that an E16 scene cannot mix plain CC encoders with a label-only Lua script, or that encoder 16's push cannot send CC 100 independently of its turn CC, use the fallback script-encoder Lua script instead (tracked in issue `#16` / T15) and set `SEND_SYSEX_VALUES = True` in `remote_scripts/OXI_E16_Selected/config.py`. With `SEND_SYSEX_VALUES = True`, `OXI_E16_Selected` also sends 14-bit `02` Value SysEx messages (`0–16383`) on refresh and parameter changes, and accepts incoming `05` Recall press SysEx messages identically to CC 100.
+2. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
 
 ---
 
@@ -224,11 +227,8 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout; each encoder 1–16 may appear in at most one section |
 | `TAG_PREFIX` | `"!"` | Prefix marking a Rack macro as a Tagged Parameter |
 | `SHORT_NAMES` | `{}` | Short-name Table mapping full parameter names to hand-picked 4-character Labels |
-| `RECALL_TRIGGER_CC` | `100` | Momentary CC for encoder 16 push Hardware Recall (must not clash with `ENCODER_CCS`) |
-| `DOUBLE_PRESS_SECONDS` | `0.4` | Maximum gap in seconds (> 0, ≤ 5) for a double press and `RECALL?` prompt |
-| `SEND_SYSEX_VALUES` | `False` | Keep `False` with `lua/e16_live.lua`; set `True` only with the fallback script-encoder Lua |
+| `SEND_SYSEX_VALUES` | `False` | Keep `False` with `lua/e16_live.e16script`; set `True` only if a custom Lua script reads 14-bit SysEx values |
 | `SYSEX_MANUFACTURER_ID` | `0x7D` | 7-bit SysEx manufacturer ID (`0x00–0x7F`) shared with the E16 Lua script |
-| `MX12_SCRIPT_PACKAGE` | `"Faderfox_MX12_Mixer"` | Folder (Python package) name of the MX12 Remote Script called on Hardware Recall |
 
 ---
 
@@ -242,7 +242,7 @@ Live 12 writes Remote Script logs and Python tracebacks to `~/Library/Preference
 tail -f ~/Library/Preferences/Ableton/Live\ 12.*/Log.txt | grep -E "OXI_E16_Selected|Faderfox_MX12_Mixer"
 ```
 
-If you have several Live 12 point-release folders under `~/Library/Preferences/Ableton/`, replace `Live\ 12.*` with your current version folder (for example `Live\ 12.4.7`) so `tail` only watches the active log.
+If you have several Live 12 point-release folders under `~/Library/Preferences/Ableton/`, replace `Live\ 12.*` with your current version folder (for example `Live\ 12.4.16`) so `tail` only watches the active log.
 
 ### What a clean start looks like
 
@@ -262,10 +262,9 @@ RemoteScriptMessage: [Faderfox_MX12_Mixer] Hardware Recall: 20 applied, 3 unknow
 | Symptom | Likely cause and fix |
 | --- | --- |
 | Script does not appear in Live's Control Surface list | Folder name is wrong, symlink points to a missing path, or `config.py` / a script file has a Python syntax error. Check unfiltered `Log.txt` for `Traceback` or `SyntaxError` lines and restart Live. |
-| No LED feedback on the MX12 | Output port is not set on the Control Surface slot, **Remote** is off in MIDI Ports, or the MX12 buttons are not set to LED mode **EHt**. |
-| Blank or stuck E16 OLED Labels / Title | `lua/e16_live.lua` is not attached to the scene, the E16 is not on Page 1, the wrong E16 USB port is selected in Live (should be USB1), `USB_OUT` in `lua/e16_live.lua` does not reach Live, or `SYSEX_MANUFACTURER_ID` differs between `config.py` and `MFR` in the Lua script. |
-| `No MX12` shown on the E16 after double-pressing recall | `Faderfox_MX12_Mixer` is not loaded in a Control Surface slot, or `MX12_SCRIPT_PACKAGE` in E16 `config.py` does not match its folder name. |
-| Rack macro renames do not update Labels automatically | Check whether Live 12 fired `DeviceParameter.name` listeners in `Log.txt`; if Live does not expose rename listeners on your version, switching tracks or leaving and returning to Page 1 on the E16 forces a full refresh. |
+| MX12 does not respond at all | MX12 is on Setup 1 (MIDI channel 1) instead of **Setup 2 (MIDI channel 2)**, or faders have not crossed Live's current volume yet (sweep past Live's value or send a `shift + green 12` snapshot). |
+| MX12 Mute needs two presses, or Select LED only flashes while held | MX12 button rows are still in Toggle (`togL`) or Internal LED (`Std`) mode. Set both rows to Momentary (`btn`) and External LED (`EHt`) in MX12 Edit Mode, and ensure `Faderfox MX12` Output has **Remote On** in Live. |
+| Blank or stuck E16 OLED Labels / Title | `lua/e16_live.e16script` is not attached to the scene, the E16 is not on Page 1, the wrong E16 USB port is selected in Live (should be `OXI E16 (Port 1)`), or `SYSEX_MANUFACTURER_ID` differs between `config.py` and `MFR` in the Lua script. |
 
 ### Reloading a script without restarting Live
 
@@ -273,20 +272,15 @@ To reset a script's state or reconnect its MIDI listeners without restarting Liv
 
 ---
 
-## 10. Things to check on your hardware
+## 10. Verified hardware notes
 
-Before trusting the setup on stage or in a session, verify these hardware and Live 12 assumptions (tracked in issue `#18` / T17) and record any adjustments needed:
+Confirmed on Ableton Live 12.4 (macOS) with a Faderfox MX12 and an OXI E16 (tracked in issue `#18` / T17):
 
-- [ ] Is the MX12's grey button row the top row (Mute Row) and the green row the bottom row (Select Row)? If not, swap `MUTE_BUTTON_CCS` and `SELECT_BUTTON_CCS` in `remote_scripts/Faderfox_MX12_Mixer/config.py`.
-- [ ] Does the MX12 snapshot (`shift + green 12`) include the faders, and in jump mode with no fader feedback, does it send the physical positions? (Check with a MIDI monitor.)
-- [ ] Can one E16 scene mix plain CC encoders with the label-only `lua/e16_live.lua` script? If not, switch to the fallback script (T15) with `SEND_SYSEX_VALUES = True`.
-- [ ] Can encoder 16's push send its own CC (CC 100) while its turn sends CC 16? If not, use the fallback script's `05` SysEx push action.
-- [ ] Does incoming CC from Live move the E16 LED rings in normal mode? (Expected: yes.)
-- [ ] Confirm the E16 USB port names on macOS, which port Live should use, and whether `USB_OUT = 3` in `lua/e16_live.lua` is actually USB1 (set `USB_OUT = 0` to broadcast if needed).
-- [ ] Check the Lua minified byte limit (4,000 or 8,000 bytes) shown by the OXI App counter.
-- [ ] Confirm `slots.update(i, "")` blanks an E16 OLED Label rather than showing its default abbreviation (switch to `" "` in `lua/e16_live.lua` if needed).
-- [ ] Confirm `DeviceParameter.name` fires listeners in Live 12 when a Rack macro is renamed.
-- [ ] Run a full session check: select tracks from the mouse, Push 3 and MX12 Select Row and confirm the E16 follows every time; run a Hardware Recall from both controllers; confirm `Log.txt` is free of tracebacks.
+- **MX12 button rows:** Grey row is the top row (Mute Row, CC 37–47), green row is the bottom row (Select Row, CC 49–60); both require `btn` + `EHt` in MX12 Setup 2.
+- **MX12 snapshot & recall:** `shift + green 12` populates all 34 Hardware Positions; double-pressing the MX12 encoder push (CC 62) recalls them reliably.
+- **E16 plain CC + Lua labels:** One E16 scene cleanly mixes plain CC encoders (Live-native CC LED ring feedback) with the label-only [`lua/e16_live.e16script`](lua/e16_live.e16script) script, with no minifier warning in the OXI App.
+- **E16 USB ports & blanking:** macOS exposes `OXI E16 (Port 1)` through `Port 3`; Live uses `OXI E16 (Port 1)`, `USB_OUT = 3` in Lua reaches Live cleanly, and `slots.update(i, "")` blanks OLED slots with no default abbreviations.
+- **Live 12 rename listeners:** `DeviceParameter.name` fires listeners in Live 12, so renaming a Rack macro updates E16 Labels immediately.
 
 ---
 
@@ -303,7 +297,7 @@ python3 -m unittest discover tests
 To syntax-check the companion Lua script (if `luac` is installed):
 
 ```bash
-luac -p lua/e16_live.lua
+luac -p lua/e16_live.e16script
 ```
 
 ### Project layout
@@ -311,8 +305,8 @@ luac -p lua/e16_live.lua
 | Path | Contents |
 | --- | --- |
 | `remote_scripts/Faderfox_MX12_Mixer/` | MX12 Remote Script (Columns 1–12, Pick-up, Mute/Select Rows, Hardware Recall) |
-| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, recall trigger) |
-| `lua/e16_live.lua` | Companion OXI E16 Lua scene script (Labels, Title, page cleanup, `04` Hello) |
+| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title) |
+| `lua/e16_live.e16script` | Companion OXI E16 Lua scene script (Labels, Title, page cleanup, `04` Hello) |
 | `tests/` | `unittest` suite for all pure Python modules |
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology used across code and docs |
 | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | Coding rules and review heuristics |

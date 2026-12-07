@@ -1,7 +1,6 @@
-"""Unit tests for double_press.py in both Remote Script packages."""
+"""Unit tests for Faderfox_MX12_Mixer.double_press."""
 
 import unittest
-from pathlib import Path
 
 import tests
 
@@ -14,8 +13,6 @@ from Faderfox_MX12_Mixer.double_press import (  # noqa: E402
     PRESS_FIRST,
     DoublePressDetector,
 )
-
-_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 class FakeClock:
@@ -74,15 +71,6 @@ class DoublePressDetectorTests(unittest.TestCase):
     def test_negative_window_raises_value_error(self):
         with self.assertRaises(ValueError):
             DoublePressDetector(window_seconds=-0.1)
-
-    def test_both_remote_script_copies_are_byte_identical(self):
-        mx12_copy = (
-            _REPO_ROOT / "remote_scripts" / "Faderfox_MX12_Mixer" / "double_press.py"
-        )
-        e16_copy = (
-            _REPO_ROOT / "remote_scripts" / "OXI_E16_Selected" / "double_press.py"
-        )
-        self.assertEqual(mx12_copy.read_bytes(), e16_copy.read_bytes())
 
 
 if __name__ == "__main__":

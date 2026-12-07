@@ -1,11 +1,4 @@
-"""Pure double-press detector shared by both Remote Scripts.
-
-IMPORTANT: Remote Script folders are separate Python packages in Live, so
-this file is intentionally duplicated in both:
-- ``remote_scripts/Faderfox_MX12_Mixer/double_press.py``
-- ``remote_scripts/OXI_E16_Selected/double_press.py``
-
-Keep both copies byte-identical (verified by ``tests/test_double_press.py``).
+"""Pure double-press detector for Faderfox_MX12_Mixer.
 
 This module intentionally imports only the Python standard library (never
 ``Live`` or ``ableton``) so it can be unit-tested outside Live.

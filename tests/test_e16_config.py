@@ -29,10 +29,8 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(cfg.midi_channel_index, 0)
         self.assertEqual(cfg.encoder_ccs, tuple(range(1, 17)))
         self.assertEqual(cfg.tag_prefix, "!")
-        self.assertEqual(cfg.recall_trigger_cc, 100)
         self.assertFalse(cfg.send_sysex_values)
         self.assertEqual(cfg.sysex_manufacturer_id, 0x7D)
-        self.assertEqual(cfg.mx12_script_package, "Faderfox_MX12_Mixer")
 
     def test_valid_custom_config_accepted(self):
         cfg, errors = validate_config(
@@ -45,11 +43,8 @@ class E16ConfigValidationTests(unittest.TestCase):
                 ],
                 "TAG_PREFIX": "E16",
                 "SHORT_NAMES": {"Filter Cutoff": "Cut"},
-                "RECALL_TRIGGER_CC": 101,
-                "DOUBLE_PRESS_SECONDS": 0.5,
                 "SEND_SYSEX_VALUES": True,
                 "SYSEX_MANUFACTURER_ID": 0x42,
-                "MX12_SCRIPT_PACKAGE": "Custom_MX12",
             }
         )
         self.assertEqual(errors, [])
@@ -98,11 +93,6 @@ class E16ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(cfg, DEFAULT_CONFIG)
                 self.assertTrue(errors)
 
-    def test_recall_cc_clash_with_encoder_ccs_falls_back(self):
-        cfg, errors = validate_config({"RECALL_TRIGGER_CC": 16})
-        self.assertEqual(cfg, DEFAULT_CONFIG)
-        self.assertTrue(any("RECALL_TRIGGER_CC" in err for err in errors))
-
     def test_invalid_scalar_settings_fall_back_to_defaults(self):
         bad_cases = [
             {"MIDI_CHANNEL": 0},
@@ -113,18 +103,14 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"TAG_PREFIX": ""},
             {"SHORT_NAMES": ["not", "a", "dict"]},
             {"SHORT_NAMES": {1: "Cut"}},
-            {"DOUBLE_PRESS_SECONDS": 0},
-            {"DOUBLE_PRESS_SECONDS": True},
             {"SEND_SYSEX_VALUES": "yes"},
             {"SYSEX_MANUFACTURER_ID": 0x80},
-            {"MX12_SCRIPT_PACKAGE": ""},
         ]
         for raw in bad_cases:
             with self.subTest(raw=raw):
                 cfg, errors = validate_config(raw)
                 self.assertEqual(cfg, DEFAULT_CONFIG)
                 self.assertTrue(errors)
-
 
 
 _REMOTE_SCRIPTS = Path(__file__).resolve().parent.parent / "remote_scripts"
@@ -158,11 +144,12 @@ class EditedConfigTests(unittest.TestCase):
             "MIDI_CHANNEL": ("99", "midi_channel", 1),
             "TAG_PREFIX": ("['!']", "tag_prefix", "!"),
             "ENCODER_CCS": ("[1, 2, 3]", "encoder_ccs", tuple(range(1, 17))),
-            "RECALL_TRIGGER_CC": ("5", "recall_trigger_cc", 100),
-            "DOUBLE_PRESS_SECONDS": ("10**400", "double_press_seconds", 0.4),
-            "MX12_SCRIPT_PACKAGE": ("5", "mx12_script_package", "Faderfox_MX12_Mixer"),
-            "SECTIONS": ('[{"source": "selected_tagged", "encoders": range(13, 10**6)}]',
-                         "sections", DEFAULT_CONFIG.sections),
+            "SYSEX_MANUFACTURER_ID": ("0x80", "sysex_manufacturer_id", 0x7D),
+            "SECTIONS": (
+                '[{"source": "selected_tagged", "encoders": range(13, 10**6)}]',
+                "sections",
+                DEFAULT_CONFIG.sections,
+            ),
         }
         for name, (value_source, field_name, factory_value) in edits.items():
             with self.subTest(name=name):
@@ -181,15 +168,6 @@ class EditedConfigTests(unittest.TestCase):
         self.assertEqual(cfg.short_names_dict(), {"Cutoff": "Cut"})
         self.assertEqual(len(errors), 1)
 
-    def test_double_press_window_bounds(self):
-        for good in (0.1, 5):
-            self.assertFalse(validate_config({"DOUBLE_PRESS_SECONDS": good})[1])
-        for bad in (0, -1, 5.01, float("inf"), float("nan"), True, "0.4"):
-            with self.subTest(bad=bad):
-                cfg, errors = validate_config({"DOUBLE_PRESS_SECONDS": bad})
-                self.assertEqual(cfg.double_press_seconds, 0.4)
-                self.assertTrue(errors)
-
 
 class LogOnceCopyTests(unittest.TestCase):
     def test_e16_log_once_matches_the_mx12_copy_apart_from_the_script_name(self):
@@ -204,11 +182,12 @@ class HugeValueTests(unittest.TestCase):
     def test_a_huge_number_falls_back_alone_and_the_message_stays_short(self):
         # Python 3.11 refuses to turn an int of 4,300+ digits into text, so
         # even writing the error message must not raise.
-        cfg, errors = validate_config({"DOUBLE_PRESS_SECONDS": 10**5000, "MIDI_CHANNEL": 5})
-        self.assertEqual(cfg.midi_channel, 5)
-        self.assertEqual(cfg.double_press_seconds, 0.4)
+        cfg, errors = validate_config({"MIDI_CHANNEL": 10**5000, "TAG_PREFIX": "@"})
+        self.assertEqual(cfg.midi_channel, 1)
+        self.assertEqual(cfg.tag_prefix, "@")
         self.assertEqual(len(errors), 1)
         self.assertLess(len(errors[0]), 200)
+
 
 if __name__ == "__main__":
     unittest.main()

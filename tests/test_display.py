@@ -19,7 +19,6 @@ from OXI_E16_Selected.mapping import MappingPlan, build_encoder_plan  # noqa: E4
 from OXI_E16_Selected.sysex import (  # noqa: E402
     CMD_HELLO,
     CMD_LABEL,
-    CMD_RECALL_PRESS,
     CMD_TITLE,
     CMD_VALUE,
     DEFAULT_MANUFACTURER_ID,
@@ -419,16 +418,12 @@ class E16DisplayTests(unittest.TestCase):
         display.refresh(plan, track)
         self.assertEqual(sent, [encode_title("Brass")])
 
-    def test_decode_incoming_sysex_handles_hello_recall_and_junk(self):
+    def test_decode_incoming_sysex_handles_hello_and_junk(self):
         display = E16Display(send_midi=lambda _frame: None, manufacturer_id=0x7D)
 
         self.assertEqual(
             display.decode_incoming_sysex((CMD_HELLO,)),
             Message(kind=MessageKind.HELLO),
-        )
-        self.assertEqual(
-            display.decode_incoming_sysex((CMD_RECALL_PRESS,)),
-            Message(kind=MessageKind.RECALL_PRESS),
         )
         self.assertIsNone(display.decode_incoming_sysex((0x99,)))
         self.assertIsNone(display.decode_incoming_sysex(()))

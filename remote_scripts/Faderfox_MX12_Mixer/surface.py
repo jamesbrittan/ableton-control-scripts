@@ -5,9 +5,8 @@ Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 faders, pots and recall encoder push (never sending fader/pot feedback back to
 the controller; see ``docs/adr/0001-mx12-hardware-is-truth.md``), routes faders
 and pots through ``MixerControls`` and ``PickupControl``, handles Mute Row and
-Select Row buttons and LED feedback via ``ButtonsWatcher``, and exposes
-Hardware Recall both locally (double press on ``RECALL_PUSH_CC``) and across
-scripts via ``Faderfox_MX12_Mixer.hardware_recall()``.
+Select Row buttons and LED feedback via ``ButtonsWatcher``, and runs Hardware
+Recall on a double press of ``RECALL_PUSH_CC``.
 """
 
 import traceback
@@ -17,7 +16,6 @@ from ableton.v2.base import listens, listens_group, liveobj_valid, task
 from ableton.v2.control_surface import MIDI_CC_TYPE, SimpleControlSurface
 from ableton.v2.control_surface.elements import EncoderElement
 
-from . import _clear_active_instance, _set_active_instance
 from .buttons_watcher import ButtonsWatcher
 from .columns import Columns
 from .columns_watcher import ColumnsWatcher
@@ -117,7 +115,6 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
             if self._buttons_watcher is not None:
                 self._buttons_watcher.refresh_all_leds()
 
-            _set_active_instance(self)
             self._c_instance.log_message(f"[{SCRIPT_NAME}] Started.")
         except Exception:  # Never raise into Live.
             self._log_once(f"Could not start:\n{traceback.format_exc()}")
@@ -285,5 +282,4 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 f"Unexpected error during disconnect:\n{traceback.format_exc()}"
             )
         finally:
-            _clear_active_instance(self)
             super().disconnect()

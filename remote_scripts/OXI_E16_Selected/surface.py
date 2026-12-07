@@ -4,9 +4,8 @@ Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Creates 16 absolute CC encoders with
 Live-native parameter mapping and feedback, watches Live's Song, Selected Track
 and Main Track via ``StructureWatcher``, sends OLED Labels, Title and optional
-14-bit Values over SysEx via ``E16Display``, responds to incoming ``04`` Hello
-messages with a full refresh and resend, and triggers MX12 Hardware Recall on
-a double press of ``RECALL_TRIGGER_CC`` or incoming SysEx ``05``.
+14-bit Values over SysEx via ``E16Display``, and responds to incoming ``04``
+Hello messages with a full refresh and resend.
 """
 
 import traceback
@@ -20,7 +19,6 @@ from .config import DEFAULT_CONFIG, load_config
 from .display import E16Display
 from .log_once import OnceLogger
 from .mapping import apply_encoder_plan, build_encoder_plan, read_items
-from .recall_trigger import RecallTrigger
 from .sysex import SYSEX_START, MessageKind
 from .watch import StructureWatcher
 
@@ -35,12 +33,9 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         self._log = OnceLogger(self._c_instance.log_message)
         self._config = DEFAULT_CONFIG
         self._encoders: dict[int, EncoderElement] = {}
-        self._recall_trigger_element: EncoderElement | None = None
-        self._recall_trigger: RecallTrigger | None = None
         self._sysex_element: SysexElement | None = None
         self._display: E16Display | None = None
         self._refresh_task = None
-        self._title_restore_task = None
         self._force_resend = False
         self._watcher: StructureWatcher | None = None
 
@@ -62,15 +57,6 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                     send_sysex_values=self._config.send_sysex_values,
                     log=self._log,
                 )
-                self._recall_trigger = RecallTrigger(
-                    double_press_seconds=self._config.double_press_seconds,
-                    mx12_script_package=self._config.mx12_script_package,
-                    show_temporary_title=self._display.show_temporary_title,
-                    restore_normal_title=self._restore_normal_title,
-                    schedule_restore=self._schedule_title_restore,
-                    log=self._log,
-                )
-                self._create_recall_trigger_element()
                 self._create_sysex_element()
                 # A task that runs refresh() once, then stops. kill() parks it
                 # until a listener calls restart(); several restarts in one
@@ -104,23 +90,6 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 name=f"E16_Encoder_{encoder_num}",
             )
 
-    def _create_recall_trigger_element(self) -> None:
-        """Create the unmapped raw CC element for the Hardware Recall trigger.
-
-        Never calls connect_to() and sets is_feedback_enabled=False so Live
-        forwards raw CC values to ``_on_recall_trigger_value`` without mapping
-        the CC to any parameter or sending feedback back to the E16 (ADR 0002).
-        """
-        self._recall_trigger_element = EncoderElement(
-            MIDI_CC_TYPE,
-            self._config.midi_channel_index,
-            self._config.recall_trigger_cc,
-            Live.MidiMap.MapMode.absolute,
-            is_feedback_enabled=False,
-            name="E16_Recall_Trigger",
-        )
-        self._on_recall_trigger_value.subject = self._recall_trigger_element
-
     def _create_sysex_element(self) -> None:
         """Create the incoming SysEx listener for our manufacturer ID.
 
@@ -136,30 +105,6 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         # assigning .subject attaches the listener and EventObject disconnects
         # it automatically when the script unloads.
         self._on_sysex_value.subject = self._sysex_element
-
-    def _schedule_title_restore(self, seconds: float, callback) -> None:
-        """Cancel any pending Title restore and schedule a new one after ``seconds``."""
-        if self._title_restore_task is not None:
-            try:
-                self._title_restore_task.kill()
-            except Exception as exc:  # Never raise into Live.
-                self._log(f"Could not cancel previous Title restore task: {exc}")
-        # task.sequence(task.wait(s), task.run(fn)) waits s seconds on Live's
-        # TaskGroup timer, runs fn once, then auto-removes itself (ADR 0002).
-        self._title_restore_task = self._tasks.add(
-            task.sequence(task.wait(seconds), task.run(callback))
-        )
-
-    def _restore_normal_title(self) -> None:
-        """Clear any temporary recall Title and resend the current track Title."""
-        if self._display is None:
-            return
-        try:
-            self._display.clear_temporary_title()
-        except Exception:  # Never raise into Live.
-            self._log(
-                f"Unexpected error restoring normal Title:\n{traceback.format_exc()}"
-            )
 
     def _rebind_value_listeners(self, parameters) -> None:
         """Watch mapped parameter values when ``SEND_SYSEX_VALUES`` is enabled."""
@@ -209,21 +154,8 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             )
 
     @listens("value")
-    def _on_recall_trigger_value(self, value: int) -> None:
-        """Handle raw CC input from ``RECALL_TRIGGER_CC`` (value > 0 = press)."""
-        if self._recall_trigger is None:
-            return
-        try:
-            self._recall_trigger.on_cc_value(value)
-        except Exception:  # Never raise into Live.
-            self._log(
-                f"Unexpected error handling recall trigger CC "
-                f"{self._config.recall_trigger_cc}:\n{traceback.format_exc()}"
-            )
-
-    @listens("value")
     def _on_sysex_value(self, payload) -> None:
-        """Handle incoming E16 SysEx messages (``04`` Hello and ``05`` Recall press)."""
+        """Handle incoming E16 SysEx messages (``04`` Hello)."""
         if self._display is None:
             return
         try:
@@ -234,9 +166,6 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 # Defer full refresh + resend onto Live's next tick so the
                 # listener never mutates Live state directly.
                 self.schedule_refresh(force_resend=True)
-            elif message.kind is MessageKind.RECALL_PRESS:
-                if self._recall_trigger is not None:
-                    self._recall_trigger.on_press()
         except Exception:  # Never raise into Live.
             self._log(
                 f"Unexpected error handling incoming SysEx:\n{traceback.format_exc()}"
@@ -308,14 +237,6 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 except Exception:  # Keep cleaning up and never raise into Live.
                     self._log(
                         f"Could not stop refresh task on disconnect:\n"
-                        f"{traceback.format_exc()}"
-                    )
-            if self._title_restore_task is not None:
-                try:
-                    self._title_restore_task.kill()
-                except Exception:  # Keep releasing encoders and never raise into Live.
-                    self._log(
-                        f"Could not stop Title restore task on disconnect:\n"
                         f"{traceback.format_exc()}"
                     )
             for encoder_num, encoder in self._encoders.items():

@@ -35,7 +35,7 @@ The last value an MX12 fader or pot physically sent. The physical controls are t
 _Avoid_: Fader value, current value
 
 **Hardware Recall**:
-The deliberate action of forcing every known Hardware Position onto Live, skipping automated parameters. Triggered by a double press on the E16.
+The deliberate action of forcing every known Hardware Position onto Live, skipping automated parameters. Triggered by a double press on the MX12 encoder push.
 _Avoid_: Snap (the MX12 manual uses "snap" for its own takeover mode), sync, reset
 
 **Pick-up**:

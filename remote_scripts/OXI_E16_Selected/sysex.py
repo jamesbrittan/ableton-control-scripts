@@ -5,7 +5,6 @@ Wire format (all text bytes are printable 7-bit ASCII 0x20-0x7E):
 - ``02`` Value (Live -> E16): ``F0 <mfr> 02 <idx 0-15> <msb> <lsb> F7``
 - ``03`` Title (Live -> E16): ``F0 <mfr> 03 <ASCII 0-15 bytes> F7``
 - ``04`` Hello (E16 -> Live): ``F0 <mfr> 04 F7``
-- ``05`` Recall press (E16 -> Live): ``F0 <mfr> 05 F7``
 
 This module intentionally imports only the Python standard library and the
 pure ``labels`` module (never ``Live`` or ``ableton``) so it can be
@@ -27,7 +26,6 @@ CMD_LABEL = 0x01
 CMD_VALUE = 0x02
 CMD_TITLE = 0x03
 CMD_HELLO = 0x04
-CMD_RECALL_PRESS = 0x05
 
 MIN_ENCODER_INDEX = 0
 MAX_ENCODER_INDEX = 15
@@ -42,7 +40,6 @@ class MessageKind(Enum):
     """Recognised incoming SysEx commands sent from the E16 to Live."""
 
     HELLO = CMD_HELLO
-    RECALL_PRESS = CMD_RECALL_PRESS
 
 
 @dataclass(frozen=True)
@@ -54,7 +51,6 @@ class Message:
 
 _INCOMING_COMMANDS = {
     CMD_HELLO: MessageKind.HELLO,
-    CMD_RECALL_PRESS: MessageKind.RECALL_PRESS,
 }
 
 

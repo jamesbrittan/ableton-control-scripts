@@ -10,7 +10,6 @@ This module imports only the Python standard library so it can be unit-tested
 outside Live.
 """
 
-import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -53,27 +52,14 @@ SHORT_NAMES: dict[str, str] = {
     # "Dry/Wet": "Mix",
 }
 
-# CC sent by pushing encoder 16 (momentary, value 127 on press) to trigger
-# double-press Hardware Recall on the MX12 script. Must not clash with ENCODER_CCS.
-RECALL_TRIGGER_CC = 100
-
-# Maximum gap in seconds between two recall presses to count as a double press
-# (above 0, at most 5).
-DOUBLE_PRESS_SECONDS = 0.4
-
-# Leave False when using the main Lua script (Live's native CC feedback moves
-# the E16 LED rings). Set True only when using the fallback script-encoder Lua.
+# Leave False with lua/e16_live.e16script (Live's native CC feedback moves the
+# E16 LED rings). Set True only if a custom Lua script reads 14-bit SysEx values.
 SEND_SYSEX_VALUES = False
 
 # Non-commercial SysEx manufacturer ID shared with the E16 Lua script (0x00-0x7F).
 SYSEX_MANUFACTURER_ID = 0x7D
 
-# Folder (Python package) name of the companion MX12 Remote Script, imported
-# on double press to call its hardware_recall() entry point.
-MX12_SCRIPT_PACKAGE = "Faderfox_MX12_Mixer"
-
 NUM_ENCODERS = 16
-MAX_DOUBLE_PRESS_SECONDS = 5.0
 _MIDI_DATA_MAX = 0x7F
 
 
@@ -96,11 +82,8 @@ class E16Config:
     )
     tag_prefix: str = "!"
     short_names: tuple[tuple[str, str], ...] = ()
-    recall_trigger_cc: int = 100
-    double_press_seconds: float = 0.4
     send_sysex_values: bool = False
     sysex_manufacturer_id: int = 0x7D
-    mx12_script_package: str = "Faderfox_MX12_Mixer"
 
     @property
     def midi_channel_index(self) -> int:
@@ -144,18 +127,6 @@ def _is_sequence(value: Any) -> bool:
     return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
 
 
-def _is_valid_double_press_seconds(value: Any) -> bool:
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return False
-    try:
-        seconds = float(value)
-    except OverflowError:
-        # An int too big to be a float, e.g. 10**400.
-        return False
-    # math.isfinite rejects NaN and infinity.
-    return math.isfinite(seconds) and 0 < seconds <= MAX_DOUBLE_PRESS_SECONDS
-
-
 def _validate_encoder_ccs(values: Any) -> str | None:
     """Return an error message unless ``values`` is 16 unique CC numbers."""
     if not _is_sequence(values):
@@ -166,7 +137,9 @@ def _validate_encoder_ccs(values: Any) -> str | None:
         if not _is_midi_value(item):
             # _show() writes the value as Python would (e.g. '5' for text
             # versus 5 for a number), safely and kept short.
-            return f"ENCODER_CCS contains invalid CC value {_show(item)} (must be 0-127)"
+            return (
+                f"ENCODER_CCS contains invalid CC value {_show(item)} (must be 0-127)"
+            )
     # A set keeps one copy of each number, so a shorter set means a duplicate.
     if len(set(values)) != len(values):
         return "ENCODER_CCS contains duplicate CC numbers"
@@ -217,14 +190,14 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
     Returns:
         ``(config, errors)``. Each invalid setting is replaced by its factory
         default and described in ``errors``; valid settings are kept.
-        ``ENCODER_CCS`` and ``RECALL_TRIGGER_CC`` are checked together and
-        fall back together, so a partial fallback can't create a clash.
         Invalid ``SHORT_NAMES`` entries are dropped one by one. Never raises.
     """
     errors: list[str] = []
     defaults = DEFAULT_CONFIG
 
-    def setting(name: str, default: Any, is_valid: Callable[[Any], bool], rule: str) -> Any:
+    def setting(
+        name: str, default: Any, is_valid: Callable[[Any], bool], rule: str
+    ) -> Any:
         value = raw.get(name, default)
         if is_valid(value):
             return value
@@ -243,12 +216,6 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         lambda value: isinstance(value, str) and value.strip() == value and value != "",
         "must be non-empty text with no surrounding spaces",
     )
-    double_press_seconds = setting(
-        "DOUBLE_PRESS_SECONDS",
-        defaults.double_press_seconds,
-        _is_valid_double_press_seconds,
-        "must be a number of seconds above 0 and at most 5",
-    )
     send_sysex_values = setting(
         "SEND_SYSEX_VALUES",
         defaults.send_sysex_values,
@@ -260,14 +227,6 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         defaults.sysex_manufacturer_id,
         _is_midi_value,
         "must be a number from 0x00 to 0x7F",
-    )
-    mx12_script_package = setting(
-        "MX12_SCRIPT_PACKAGE",
-        defaults.mx12_script_package,
-        # isidentifier() is True for text that is a valid Python name, which
-        # a Remote Script folder must be to be imported.
-        lambda value: isinstance(value, str) and value.isidentifier(),
-        "must be the MX12 script's folder name, e.g. 'Faderfox_MX12_Mixer'",
     )
 
     raw_sections = raw.get("SECTIONS", defaults.sections)
@@ -282,18 +241,12 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         sections = defaults.sections
 
     encoder_ccs = raw.get("ENCODER_CCS", defaults.encoder_ccs)
-    recall_trigger_cc = raw.get("RECALL_TRIGGER_CC", defaults.recall_trigger_cc)
     cc_error = _validate_encoder_ccs(encoder_ccs)
-    if cc_error is None and not _is_midi_value(recall_trigger_cc):
-        cc_error = f"RECALL_TRIGGER_CC must be a number from 0 to 127 (got {_show(recall_trigger_cc)})"
-    if cc_error is None and recall_trigger_cc in encoder_ccs:
-        cc_error = f"RECALL_TRIGGER_CC ({recall_trigger_cc}) must not clash with ENCODER_CCS"
     if cc_error is None:
         encoder_ccs = tuple(encoder_ccs)
     else:
-        errors.append(f"{cc_error}; using the factory ENCODER_CCS and RECALL_TRIGGER_CC")
+        errors.append(f"{cc_error}; using the factory ENCODER_CCS")
         encoder_ccs = defaults.encoder_ccs
-        recall_trigger_cc = defaults.recall_trigger_cc
 
     short_names_raw = raw.get("SHORT_NAMES", {})
     short_names: list[tuple[str, str]] = []
@@ -304,7 +257,9 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             if isinstance(key, str) and isinstance(value, str):
                 short_names.append((key, value))
             else:
-                errors.append(f"SHORT_NAMES entry {_show(key)}: {_show(value)} must be text to text; ignoring it")
+                errors.append(
+                    f"SHORT_NAMES entry {_show(key)}: {_show(value)} must be text to text; ignoring it"
+                )
 
     return (
         E16Config(
@@ -313,11 +268,8 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             sections=sections,
             tag_prefix=tag_prefix,
             short_names=tuple(short_names),
-            recall_trigger_cc=recall_trigger_cc,
-            double_press_seconds=float(double_press_seconds),
             send_sysex_values=send_sysex_values,
             sysex_manufacturer_id=sysex_manufacturer_id,
-            mx12_script_package=mx12_script_package,
         ),
         errors,
     )
@@ -333,4 +285,6 @@ def load_config() -> tuple[E16Config, list[str]]:
     try:
         return validate_config(globals())
     except Exception as exc:
-        return DEFAULT_CONFIG, [f"Could not read config.py ({exc}); using factory settings"]
+        return DEFAULT_CONFIG, [
+            f"Could not read config.py ({exc}); using factory settings"
+        ]

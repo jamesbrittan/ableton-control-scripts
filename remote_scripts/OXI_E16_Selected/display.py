@@ -3,9 +3,8 @@
 Builds the 16 deduplicated Labels and Title on each refresh, sends only what
 changed since the last send (or resends everything on script start, Set load
 and incoming ``04`` Hello), optionally sends 14-bit ``02`` Value messages when
-``SEND_SYSEX_VALUES`` is enabled, supports temporary Title overrides (such as
-Hardware Recall prompts and results), and validates every outgoing SysEx frame
-with ``sysex.is_valid_frame`` before sending.
+``SEND_SYSEX_VALUES`` is enabled, and validates every outgoing SysEx frame with
+``sysex.is_valid_frame`` before sending.
 
 This module intentionally imports only the Python standard library and sibling
 pure modules (never ``Live`` or ``ableton``) so it can be unit-tested outside
@@ -115,12 +114,6 @@ class E16Display:
         self._last_title: str | None = None
         self._last_values: dict[int, int] = {}
 
-        # Latest track Title and optional temporary override (for example
-        # "RECALL?" or "Recalled 12"). Keeping them separate ensures track
-        # changes during a temporary Title restore the *latest* track Title.
-        self._normal_title: str | None = None
-        self._temporary_title: str | None = None
-
     def _report(self, message: str) -> None:
         if self._log is not None:
             self._log(message)
@@ -176,17 +169,6 @@ class E16Display:
         if self._send_frame(frame):
             self._last_values[encoder_num] = value14
 
-    def show_temporary_title(self, title: str) -> None:
-        """Temporarily override the OLED Title without losing the normal Title."""
-        self._temporary_title = title
-        self._send_title(title)
-
-    def clear_temporary_title(self) -> None:
-        """End any temporary Title override and restore the latest normal Title."""
-        self._temporary_title = None
-        if self._normal_title is not None:
-            self._send_title(self._normal_title)
-
     def send_parameter_value(
         self, encoder_num: int, parameter: Any, *, force: bool = False
     ) -> None:
@@ -221,13 +203,8 @@ class E16Display:
             else ""
         )
         track_name = raw_track_name if isinstance(raw_track_name, str) else ""
-        self._normal_title = make_title(track_name, plan.selected_is_main)
-        active_title = (
-            self._temporary_title
-            if self._temporary_title is not None
-            else self._normal_title
-        )
-        self._send_title(active_title, force=force)
+        title = make_title(track_name, plan.selected_is_main)
+        self._send_title(title, force=force)
 
         if not self._send_sysex_values:
             return
