@@ -383,7 +383,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 
 ## T10: E16: script skeleton, encoders and section mapping
 
-**Files:** `remote_scripts/OXI_E16_Selected/surface.py`, `remote_scripts/OXI_E16_Selected/config.py` and `remote_scripts/OXI_E16_Selected/mapping.py`.
+**Files:** `remote_scripts/OXI_E16_Selected/surface.py`, `config.py`, `mapping.py` (pure) and `log_once.py` (pure; a copy of the MX12 one with the script name changed, kept in step by a test).
 
 **Description:**
 
@@ -399,7 +399,7 @@ CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for Live'
 - `SYSEX_MANUFACTURER_ID = 0x7D`;
 - `MX12_SCRIPT_PACKAGE = "Faderfox_MX12_Mixer"`.
 
-Validate the config at start: each encoder appears in at most one section, and the sources are known. Log clearly and fall back to the defaults when it's invalid.
+Validate the config at start: each encoder appears in at most one section, and the sources are known. An invalid setting falls back to its factory default on its own (the dataclass holds literal factory values, never the user-edited constants) and is logged once; `ENCODER_CCS` and `RECALL_TRIGGER_CC` fall back together. `DOUBLE_PRESS_SECONDS` must be above 0 and at most 5. `load_config()` never raises.
 
 **Mapping:**
 - Create 16 absolute CC encoder elements. They use Live-native mapping (`connect_to`), so Live handles value feedback to the E16 rings by itself.
