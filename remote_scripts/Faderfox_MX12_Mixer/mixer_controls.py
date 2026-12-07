@@ -33,7 +33,7 @@ _SEND_INDEX_BY_KIND = {
 _MIDI_MAX = 127
 
 
-def _is_live_object(obj: Any) -> bool:
+def is_live_object(obj: Any) -> bool:
     """Return True if ``obj`` is a Live (or stub) object that still exists.
 
     Mirrors ``ableton.v2.base.liveobj_valid`` (``obj != None``). A deleted
@@ -79,13 +79,13 @@ def resolve_target_parameter(track: Any, target_kind: str) -> Any:
     Set with fewer return tracks than pots) is a normal state and returns
     ``None`` without raising.
     """
-    if not _is_live_object(track):
+    if not is_live_object(track):
         return None
     try:
         mixer_device = track.mixer_device
     except Exception:
         return None
-    if not _is_live_object(mixer_device):
+    if not is_live_object(mixer_device):
         return None
 
     if target_kind == TARGET_VOLUME:
@@ -93,7 +93,7 @@ def resolve_target_parameter(track: Any, target_kind: str) -> Any:
             volume = mixer_device.volume
         except Exception:
             return None
-        return volume if _is_live_object(volume) else None
+        return volume if is_live_object(volume) else None
 
     send_index = _SEND_INDEX_BY_KIND.get(target_kind)
     if send_index is None:
@@ -106,7 +106,7 @@ def resolve_target_parameter(track: Any, target_kind: str) -> Any:
         send_param = sends[send_index]
     except Exception:
         return None
-    return send_param if _is_live_object(send_param) else None
+    return send_param if is_live_object(send_param) else None
 
 
 class MixerControl:
@@ -142,7 +142,7 @@ class MixerControl:
         control's known Hardware Position because the physical control did not
         move.
         """
-        valid_target = new_target if _is_live_object(new_target) else None
+        valid_target = new_target if is_live_object(new_target) else None
         changed = not _same_object(self.target, valid_target)
         self.target = valid_target
         if disengage or changed:
@@ -157,7 +157,7 @@ class MixerControl:
         """
         clamped = max(0, min(_MIDI_MAX, int(midi_value)))
 
-        if not _is_live_object(self.target):
+        if not is_live_object(self.target):
             # Still record the physical Hardware Position so it is known if a
             # track or return track is added later, without engaging.
             self.pickup.hardware_position = clamped
@@ -186,7 +186,7 @@ class MixerControl:
 
     def write_to_live(self, midi_value: int) -> bool:
         """Write ``midi_value`` (0-127) to ``self.target`` under the re-entrancy guard."""
-        if not _is_live_object(self.target):
+        if not is_live_object(self.target):
             return False
 
         # try/finally guarantees _writing_to_live resets to False even if Live

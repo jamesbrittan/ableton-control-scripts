@@ -97,7 +97,7 @@ def _is_plain_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _show(value: Any) -> str:
+def show_value(value: Any) -> str:
     """Return a short, safe description of a user-supplied value for Log.txt.
 
     ``repr()`` can itself raise (Python 3.11 refuses to turn an int of more
@@ -125,7 +125,8 @@ def _is_valid_pickup_mode(value: Any) -> bool:
     return isinstance(value, str) and value in VALID_MODES
 
 
-def _is_valid_double_press_seconds(value: Any) -> bool:
+def is_valid_double_press_seconds(value: Any) -> bool:
+    """Return True when ``value`` is a finite number in ``(0, MAX_DOUBLE_PRESS_SECONDS]``."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
     try:
@@ -146,9 +147,11 @@ def _validate_cc_group(name: str, values: Any, expected_len: int) -> str | None:
         return f"{name} must contain {expected_len} CC numbers (got {len(values)})"
     for item in values:
         if not _is_midi_value(item):
-            # _show() writes the value as Python would (e.g. '5' for text
+            # show_value() writes the value as Python would (e.g. '5' for text
             # versus 5 for a number), safely and kept short.
-            return f"{name} contains invalid CC value {_show(item)} (must be 0-127)"
+            return (
+                f"{name} contains invalid CC value {show_value(item)} (must be 0-127)"
+            )
     return None
 
 
@@ -175,7 +178,9 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
         value = raw.get(name, default)
         if is_valid(value):
             return value
-        errors.append(f"{name} {rule} (got {_show(value)}); using default {default!r}")
+        errors.append(
+            f"{name} {rule} (got {show_value(value)}); using default {default!r}"
+        )
         return default
 
     midi_channel = setting(
@@ -205,7 +210,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
     double_press_seconds = setting(
         "DOUBLE_PRESS_SECONDS",
         defaults.double_press_seconds,
-        _is_valid_double_press_seconds,
+        is_valid_double_press_seconds,
         "must be a number of seconds above 0 and at most 5",
     )
 
@@ -231,7 +236,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
     recall_push_cc = raw.get("RECALL_PUSH_CC", defaults.recall_push_cc)
     if not _is_midi_value(recall_push_cc):
         cc_errors.append(
-            f"RECALL_PUSH_CC must be an integer from 0 to 127 (got {_show(recall_push_cc)})"
+            f"RECALL_PUSH_CC must be an integer from 0 to 127 (got {show_value(recall_push_cc)})"
         )
 
     if not cc_errors:
@@ -250,7 +255,9 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
             )
         errors.extend(cc_errors)
         errors.append("all CC numbers reset to their defaults")
-        cc_values = {field_name: getattr(defaults, field_name) for field_name, _, _ in cc_specs}
+        cc_values = {
+            field_name: getattr(defaults, field_name) for field_name, _, _ in cc_specs
+        }
         recall_push_cc = defaults.recall_push_cc
 
     return (
@@ -281,4 +288,6 @@ def load_config() -> tuple[MixerConfig, list[str]]:
     try:
         return validate_config(globals())
     except Exception as exc:
-        return DEFAULT_CONFIG, [f"Could not read config.py ({exc}); using factory settings"]
+        return DEFAULT_CONFIG, [
+            f"Could not read config.py ({exc}); using factory settings"
+        ]
