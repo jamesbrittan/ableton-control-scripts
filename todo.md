@@ -160,11 +160,11 @@ Put together a throwaway "hello" script that:
   5. Otherwise abbreviate:
      - Split into words on space, `_` and `-`.
      - Four or more words: take the first letter of each of the first 4 words.
-     - Fewer words: share the 4 characters between them (1 word gets 4; 2 words get 2+2; 3 words get 2+1+1).
-     - Within a word, take the first character, then the following consonants (not a, e, i, o or u, either case) in order. Digits count as consonants.
-     - If a word runs out of consonants, top up with its remaining letters in order.
-     - Keep the original case.
-- **`dedupe_labels(labels: dict[int, str]) -> dict[int, str]`:** where non-empty labels clash, the lowest-numbered encoder keeps its label. The others have their last character replaced by `2`, `3` and so on, padding to 4 first if the label is shorter.
+     - Fewer words: share the 4 characters between them (1 word gets 4; 2 words get 2+2; 3 words get 2+1+1). A word shorter than its share passes its spare characters to the other words (`"A-Reverb"` → `"ARvr"`, `"Filter Q"` → `"FltQ"`).
+     - Within a word, take the first character, then the following consonants (not a, e, i, o or u, either case). Digits count as consonants.
+     - If a word runs out of consonants, top up with its remaining letters, then (for names with no letters) any other characters.
+     - The chosen characters keep their original order and case within the word (`"Drive"` → `"Driv"`, `"Audio"` → `"Audi"`).
+- **`dedupe_labels(labels: dict[int, str]) -> dict[int, str]`:** where non-empty labels clash (case-sensitive), the lowest-numbered encoder keeps its label. Each later clash gets a number suffix `2`, `3` … `10` …: appended if the label is shorter than 4 (`"EQ"` → `"EQ2"`), otherwise replacing its last character(s) (`"Filt"` → `"Fil2"`, `"Fi10"`). A label that didn't clash is never changed, so generated labels skip any label already in use.
 - **`make_title(track_name, is_main) -> str`:** `"Main"` when `is_main`, otherwise `to_ascii(track_name)` cut to 15 characters.
 
 **Acceptance criteria**
@@ -191,17 +191,20 @@ Put together a throwaway "hello" script that:
 
 **Description:**
 - **Encoders:** `encode_label(idx0, text)`, `encode_value(idx0, value14)` and `encode_title(text)`, each returning `tuple[int, ...]` following the SysEx protocol table.
-- **Decoder:** `decode(midi_bytes) -> Message | None`, which recognises `04` Hello and `05` Recall press and returns `None` for anything else, including other manufacturers.
+- **Decoder:** `decode(midi_bytes) -> Message | None`, which recognises `04` Hello and `05` Recall press and returns `None` for anything else, including other manufacturers and input that isn't a sequence (such as `None`).
+- **Frame check:** `is_valid_frame(midi_bytes) -> bool`: starts `F0`, ends `F7`, and every byte between is 0x00–0x7F. T12 uses it on every outgoing message.
 - **Validation:**
-  - Text is cleaned with `labels.to_ascii` and cut (4 for labels, 15 for titles).
-  - `value14` is clamped to 0–16383 and split as `msb = v >> 7` and `lsb = v & 0x7F`.
+  - Text is cleaned with `labels.to_ascii`, stripped of surrounding spaces, and cut (4 for labels, 15 for titles) with no trailing space. Blank or whitespace-only text encodes as zero text bytes.
+  - `value14` (int or float) is clamped to 0–16383, rounded half up, and split as `msb = v >> 7` and `lsb = v & 0x7F`. Bools, NaN and non-numbers raise `ValueError`.
   - `idx0` must be 0–15, otherwise `ValueError`. That is a programming error, not a runtime state.
-- The manufacturer ID comes from a parameter that defaults to `0x7D`.
+- The manufacturer ID comes from a parameter that defaults to `0x7D`. A value outside 0x00–0x7F raises `ValueError` in every function, including `decode`.
 
 **Acceptance criteria**
 - [ ] A round-trip of the value bytes is tested.
 - [ ] No byte outside 0x00–0x7F appears between F0 and F7.
-- [ ] An empty label encodes as `F0 7D 01 idx F7`.
+- [ ] An empty or whitespace-only label encodes as `F0 7D 01 idx F7`.
+- [ ] Float values round half up (`100.7` → 101), not truncate.
+- [ ] `is_valid_frame` accepts every encoder output and rejects malformed frames.
 - [ ] `decode` ignores messages that are too short or have the wrong ID.
 
 **Depends on:** T1, T3.

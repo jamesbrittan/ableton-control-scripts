@@ -19,7 +19,7 @@ The **rules** below are firm: breaking one is a defect. The **smells** further d
 
 ### Structure
 
-- **Keep pure logic separate from Live.** Any logic that can work on plain data goes in a *pure* module. A pure module imports only the standard library (never `Live` or `ableton`) and has unit tests.
+- **Keep pure logic separate from Live.** Any logic that can work on plain data goes in a *pure* module. A pure module imports only the standard library and other pure modules in the same script folder (never `Live` or `ableton`), and has unit tests.
 - **User-editable values live in each script's `config.py`**, with each setting explained inline. Validate config when the script starts. If it's invalid, log a clear message and fall back to the defaults.
 
 ### Running inside Live
