@@ -32,7 +32,7 @@ The **rules** below are firm: breaking one is a defect. The **smells** further d
 
 ### Naming and language
 
-- **Name things with the glossary.** Identifiers, comments and docs use the terms defined in [`CONTEXT.md`](CONTEXT.md) (for example `hardware_position`, `tagged_parameter`, `encoder_section`). Keep each glossary term for its own meaning only. For example, `label` means only the 4-character E16 OLED text, so the raw text after a tag is `tag_name`, and text naming a track in a warning is `track_description`.
+- **Name things with the glossary.** Identifiers, comments and docs use the terms defined in [`GLOSSARY.md`](GLOSSARY.md) (for example `hardware_position`, `tagged_parameter`, `encoder_section`). Keep each glossary term for its own meaning only. For example, `label` means only the 4-character E16 OLED text, so the raw text after a tag is `tag_name`, and text naming a track in a warning is `track_description`.
 - **Write comments for a maintainer who is new to Python and to Live's API.** Explain the *why* of framework-specific code. Add a one-line comment for any non-obvious Python idiom, such as a generator that relies on lazy evaluation, a regex flag, or `next(iterator, default)`.
 - **Use UK English** in comments and docs.
 

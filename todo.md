@@ -2,7 +2,7 @@
 
 Each task is written to be picked up on its own. Before starting any task, read:
 
-- [`CONTEXT.md`](CONTEXT.md): the glossary. Use these terms in code, comments and docs (for example `hardware_position`, `tagged_parameter`, `encoder_section`, never `snap` for recall).
+- [`GLOSSARY.md`](GLOSSARY.md): the glossary. Use these terms in code, comments and docs (for example `hardware_position`, `tagged_parameter`, `encoder_section`, never `snap` for recall).
 - [`docs/adr/0001-mx12-hardware-is-truth.md`](docs/adr/0001-mx12-hardware-is-truth.md): why the MX12 script handles fader values itself and sends no fader feedback.
 - [`CODING_STANDARDS.md`](CODING_STANDARDS.md): the rules every task follows and every review checks. Where this file says *verify*, the API detail is unconfirmed.
 
@@ -567,7 +567,7 @@ Validate the config at start: each encoder appears in at most one section, and t
 
 **Description:** Written for someone who has never written a Remote Script. Use clear headings, tables with header rows, plain UK English and no images without alt text. Sections:
 
-1. **What it does:** a short summary with the default E16 layout table and the MX12 Column table. Link `CONTEXT.md` for terms.
+1. **What it does:** a short summary with the default E16 layout table and the MX12 Column table. Link `GLOSSARY.md` for terms.
 2. **Requirements:** Live 12 (Suite or Standard), macOS, an MX12, an E16 on firmware 1.0.1 or later with Lua support, and Push 3 (optional).
 3. **Install:** clone the repo, then *symlink* (for development) or *copy* each folder from `remote_scripts/` into `~/Music/Ableton/User Library/Remote Scripts/`. Give the exact `ln -s` commands using `"$(pwd)"` and `~/`. Restart Live. Remove any old Faderfox Universal script from the MX12's slot.
 4. **Live settings** (Settings → Link, Tempo & MIDI):
