@@ -191,17 +191,20 @@ Put together a throwaway "hello" script that:
 
 **Description:**
 - **Encoders:** `encode_label(idx0, text)`, `encode_value(idx0, value14)` and `encode_title(text)`, each returning `tuple[int, ...]` following the SysEx protocol table.
-- **Decoder:** `decode(midi_bytes) -> Message | None`, which recognises `04` Hello and `05` Recall press and returns `None` for anything else, including other manufacturers.
+- **Decoder:** `decode(midi_bytes) -> Message | None`, which recognises `04` Hello and `05` Recall press and returns `None` for anything else, including other manufacturers and input that isn't a sequence (such as `None`).
+- **Frame check:** `is_valid_frame(midi_bytes) -> bool`: starts `F0`, ends `F7`, and every byte between is 0x00–0x7F. T12 uses it on every outgoing message.
 - **Validation:**
-  - Text is cleaned with `labels.to_ascii` and cut (4 for labels, 15 for titles).
-  - `value14` is clamped to 0–16383 and split as `msb = v >> 7` and `lsb = v & 0x7F`.
+  - Text is cleaned with `labels.to_ascii`, stripped of surrounding spaces, and cut (4 for labels, 15 for titles) with no trailing space. Blank or whitespace-only text encodes as zero text bytes.
+  - `value14` (int or float) is clamped to 0–16383, rounded half up, and split as `msb = v >> 7` and `lsb = v & 0x7F`. Bools, NaN and non-numbers raise `ValueError`.
   - `idx0` must be 0–15, otherwise `ValueError`. That is a programming error, not a runtime state.
-- The manufacturer ID comes from a parameter that defaults to `0x7D`.
+- The manufacturer ID comes from a parameter that defaults to `0x7D`. A value outside 0x00–0x7F raises `ValueError` in every function, including `decode`.
 
 **Acceptance criteria**
 - [ ] A round-trip of the value bytes is tested.
 - [ ] No byte outside 0x00–0x7F appears between F0 and F7.
-- [ ] An empty label encodes as `F0 7D 01 idx F7`.
+- [ ] An empty or whitespace-only label encodes as `F0 7D 01 idx F7`.
+- [ ] Float values round half up (`100.7` → 101), not truncate.
+- [ ] `is_valid_frame` accepts every encoder output and rejects malformed frames.
 - [ ] `decode` ignores messages that are too short or have the wrong ID.
 
 **Depends on:** T1, T3.
@@ -255,14 +258,16 @@ Put together a throwaway "hello" script that:
 
 ## T6: MX12: Columns and track tracking
 
-**Files:** `remote_scripts/Faderfox_MX12_Mixer/columns.py` and `remote_scripts/Faderfox_MX12_Mixer/config.py`.
+**Files:** `remote_scripts/Faderfox_MX12_Mixer/columns.py` (pure), `columns_watcher.py` (Live listeners), `log_once.py` (pure) and `config.py`.
 
 **Description:**
 - **Columns 1–11** are the first 11 Top-level Tracks: `[t for t in song.tracks if not t.is_grouped][:11]`. **Column 12** is `song.master_track`.
-- `Columns` holds the current mapping and rebuilds on `song.tracks` changes (adds, deletes, reorders and grouping changes; *verify* that regrouping fires the `tracks` listener).
+- `Columns` (pure) holds the current mapping. `ColumnsWatcher` (`@listens` on `song.tracks` and `song.visible_tracks`, per docs/adr/0002) schedules `Columns.update()` on the next tick, so callbacks never run inside a Live notification and a burst of notifications costs one update. Rebuilds cover adds, deletes, reorders and grouping changes; *verify* that regrouping fires the `tracks` listener.
+- An unreadable or deleted track is skipped, never raised into Live.
 - Fewer than 11 Top-level Tracks leaves the missing Columns as `None`.
 - Folding or unfolding groups must not change the Columns.
-- Anything that depends on the Columns (T7–T9) gets a callback after a rebuild.
+- Anything that depends on the Columns (T7–T9) gets a callback after a rebuild. A failing callback is logged once (`log_once.OnceLogger`, `[Faderfox_MX12_Mixer]` prefix) and the others still run.
+- `load_config()` falls back per setting: an invalid value uses its default and returns an error message for the surface to log. The CC mappings fall back together, so a partial fallback can't create clashes. It never raises.
 
 **`config.py`**, documented inline, holds:
 - `MIDI_CHANNEL = 2` (1–16 as shown on the device; converted to 0–15 in code);
