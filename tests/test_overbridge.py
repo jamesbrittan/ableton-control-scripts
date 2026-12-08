@@ -285,6 +285,40 @@ class ModeRuleTests(unittest.TestCase):
         self.assertEqual(result.mode_parameters, [])
 
 
+class ParameterOrderTests(unittest.TestCase):
+    ORDER = ("Cutoff", "Reso", "Drive")
+
+    def _labels(self, host, order=ORDER):
+        result = collect_voice_candidates(
+            _StubTrack("ST T1"), host, "ST ", {}, None, order
+        )
+        return [t.name for _, t in result.candidates]
+
+    def test_follows_the_order_list_whatever_order_live_lists_them(self):
+        host = _host("T1 Drive", "T1 cutoff", "T1 Reso")
+        self.assertEqual(self._labels(host), ["cutoff", "Reso", "Drive"])
+
+    def test_unlisted_parameters_follow_in_live_order(self):
+        host = _host("T1 Zed", "T1 Drive", "T1 Alpha", "T1 Cutoff")
+        self.assertEqual(self._labels(host), ["Cutoff", "Drive", "Zed", "Alpha"])
+
+    def test_empty_order_keeps_live_order(self):
+        host = _host("T1 Drive", "T1 Cutoff")
+        self.assertEqual(self._labels(host, ()), ["Drive", "Cutoff"])
+
+    def test_order_applies_after_hiding_by_mode(self):
+        host = _host("T1 Amp Hold Time", "T1 Amp Attack Time", _ModeParam("T1 Amp Mode", 1))
+        result = collect_voice_candidates(
+            _StubTrack("ST T1"),
+            host,
+            "ST ",
+            {},
+            _RULES,
+            ("Amp Attack Time", "Amp Hold Time"),
+        )
+        self.assertEqual([t.name for _, t in result.candidates], ["Amp Attack Time"])
+
+
 class ReadModeNameTests(unittest.TestCase):
     def test_uses_value_items(self):
         self.assertEqual(read_mode_name(_ModeParam("m", 1.0)), "ADSR")

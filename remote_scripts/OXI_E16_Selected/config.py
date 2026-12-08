@@ -62,6 +62,22 @@ OVERBRIDGE_VOICE_TRACK_PREFIX = "ST "
 # Optional: map a voice name to a different parameter-name prefix, for example
 # {"Kick": "T1"} if the plug-in names that voice's parameters "T1 ...".
 OVERBRIDGE_VOICES: dict[str, str] = {}
+# Order in which a voice's parameters take encoders (names without the voice
+# prefix, matched ignoring case). Live lists plug-in parameters in an arbitrary
+# order, so this is what decides which encoder is which. Parameters not listed
+# go after these, in Live's order. An empty list keeps Live's order.
+OVERBRIDGE_PARAMETER_ORDER: tuple[str, ...] = (
+    "Filter Frequency",
+    "Filter Resonance",
+    "Filter Depth",
+    "Filter Decay Time",
+    "Amp Attack Time",
+    "Amp Decay Time",
+    "Amp Hold Time",
+    "Amp Sustain Level",
+    "Amp Release Time",
+    "LFO Depth",
+)
 # Mode-aware parameters. Overbridge keeps every parameter exposed whatever mode
 # a voice is in, so this says which to hide. Each key is a mode parameter (the
 # part of its name after the voice prefix, so "Amp Mode" for "T1 Amp Mode"). It
@@ -107,6 +123,18 @@ class E16Config:
     overbridge_host_track_name: str = "Overbridge"
     overbridge_voice_track_prefix: str = "ST "
     overbridge_voices: tuple[tuple[str, str], ...] = ()
+    overbridge_parameter_order: tuple[str, ...] = (
+        "Filter Frequency",
+        "Filter Resonance",
+        "Filter Depth",
+        "Filter Decay Time",
+        "Amp Attack Time",
+        "Amp Decay Time",
+        "Amp Hold Time",
+        "Amp Sustain Level",
+        "Amp Release Time",
+        "LFO Depth",
+    )
     overbridge_modes: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
         (
             "Amp Mode",
@@ -375,6 +403,16 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
                     "non-empty text to text; ignoring it"
                 )
 
+    order_raw = raw.get("OVERBRIDGE_PARAMETER_ORDER", defaults.overbridge_parameter_order)
+    if _is_sequence(order_raw) and all(isinstance(name, str) for name in order_raw):
+        overbridge_parameter_order = tuple(order_raw)
+    else:
+        errors.append(
+            "OVERBRIDGE_PARAMETER_ORDER must be a list of text; "
+            "using the factory default"
+        )
+        overbridge_parameter_order = defaults.overbridge_parameter_order
+
     overbridge_modes = _validate_modes(
         raw.get("OVERBRIDGE_MODES", defaults.overbridge_modes_dict()), errors
     )
@@ -391,6 +429,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             overbridge_host_track_name=overbridge_host_track_name,
             overbridge_voice_track_prefix=overbridge_voice_track_prefix,
             overbridge_voices=tuple(overbridge_voices),
+            overbridge_parameter_order=overbridge_parameter_order,
             overbridge_modes=overbridge_modes,
             send_sysex_values=send_sysex_values,
             sysex_manufacturer_id=sysex_manufacturer_id,

@@ -213,6 +213,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 self._config.overbridge_voice_track_prefix,
                 self._config.overbridge_voices_dict(),
                 self._config.overbridge_modes_dict(),
+                self._config.overbridge_parameter_order,
             )
             for problem in voice.problems:
                 self._log(problem)

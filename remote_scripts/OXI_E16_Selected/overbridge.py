@@ -188,12 +188,28 @@ def _apply_mode_rules(
     return kept, mode_parameters, problems
 
 
+def _sort_by_order(
+    labelled: list[tuple[Any, str]], parameter_order: Sequence[str]
+) -> list[tuple[Any, str]]:
+    """Put parameters in the order of ``parameter_order`` (ignoring case).
+
+    Live lists plug-in parameters in no useful order, so the order is ours to
+    choose. Parameters not in the list keep Live's order, after the listed ones.
+    ``sorted`` is stable: equal keys keep their original order.
+    """
+    position = {name.casefold(): i for i, name in enumerate(parameter_order)}
+    return sorted(
+        labelled, key=lambda item: position.get(item[1].casefold(), len(position))
+    )
+
+
 def collect_voice_candidates(
     selected_track: Any,
     host_track: Any | None,
     voice_prefix: str,
     voices: Mapping[str, str],
     mode_rules: ModeRules | None = None,
+    parameter_order: Sequence[str] = (),
 ) -> VoiceMapping:
     """Collect the Selected Track's Overbridge parameters as unnumbered Tags.
 
@@ -205,6 +221,9 @@ def collect_voice_candidates(
         mode_rules: The ``OVERBRIDGE_MODES`` table, used to hide parameters
             that don't apply in a voice's current mode (for example Amp Hold
             Time in ADSR mode).
+        parameter_order: The ``OVERBRIDGE_PARAMETER_ORDER`` list: parameter
+            names (without the voice prefix) in the order they should take
+            encoders.
 
     Returns:
         A :class:`VoiceMapping`. Its candidates are in the plug-in's configured
@@ -253,6 +272,7 @@ def collect_voice_candidates(
             kept, mode_parameters, problems = _apply_mode_rules(
                 labelled, mode_rules or {}, track_name
             )
+            kept = _sort_by_order(kept, parameter_order)
             return VoiceMapping(
                 [(p, Tag(number=None, name=label)) for p, label in kept],
                 problems,

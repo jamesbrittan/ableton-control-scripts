@@ -108,6 +108,20 @@ class E16ConfigValidationTests(unittest.TestCase):
             cfg.overbridge_voices_dict(), {"Kick": "T1", "Snare": "T2"}
         )
 
+    def test_overbridge_parameter_order_default_and_validation(self):
+        self.assertEqual(
+            DEFAULT_CONFIG.overbridge_parameter_order[:2],
+            ("Filter Frequency", "Filter Resonance"),
+        )
+        cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": ["B", "A"]})
+        self.assertEqual((cfg.overbridge_parameter_order, errors), (("B", "A"), []))
+        cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": []})
+        self.assertEqual((cfg.overbridge_parameter_order, errors), ((), []))
+        for bad in ("Cutoff", ["A", 1], 5):
+            cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": bad})
+            self.assertEqual(cfg, DEFAULT_CONFIG)
+            self.assertTrue(errors)
+
     def test_overbridge_modes_default_and_custom(self):
         self.assertEqual(
             DEFAULT_CONFIG.overbridge_modes_dict(),
