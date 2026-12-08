@@ -174,7 +174,6 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"ENCODER_CCS": (1,) * 16},  # duplicates
             {"TAG_PREFIX": ""},
             {"SHORT_NAMES": ["not", "a", "dict"]},
-            {"SHORT_NAMES": {1: "Cut"}},
             {"SEND_SYSEX_VALUES": "yes"},
             {"OVERBRIDGE_HOST_TRACK_NAME": ""},
             {"OVERBRIDGE_HOST_TRACK_NAME": 5},
@@ -222,6 +221,7 @@ class EditedConfigTests(unittest.TestCase):
         edits = {
             "MIDI_CHANNEL": ("99", "midi_channel", 1),
             "TAG_PREFIX": ("['!']", "tag_prefix", "!"),
+            "SHORT_NAMES": ("['not', 'a', 'dict']", "short_names", DEFAULT_CONFIG.short_names),
             "ENCODER_CCS": ("[1, 2, 3]", "encoder_ccs", tuple(range(1, 17))),
             "SYSEX_MANUFACTURER_ID": ("0x80", "sysex_manufacturer_id", 0x7D),
             "SECTIONS": (
@@ -246,6 +246,23 @@ class EditedConfigTests(unittest.TestCase):
         cfg, errors = validate_config({"SHORT_NAMES": {"Cutoff": "Cut", 5: "x"}})
         self.assertEqual(cfg.short_names_dict(), {"Cutoff": "Cut"})
         self.assertEqual(len(errors), 1)
+
+        cfg, errors = validate_config({"SHORT_NAMES": {1: "Cut"}})
+        self.assertEqual(cfg.short_names_dict(), {})
+        self.assertEqual(len(errors), 1)
+
+    def test_default_short_names_include_overbridge_labels(self):
+        short_names = DEFAULT_CONFIG.short_names_dict()
+        self.assertEqual(short_names["Filter Frequency"], "Freq")
+        self.assertEqual(short_names["Filter Resonance"], "Res")
+        self.assertEqual(short_names["Filter Env. Depth"], "Fdep")
+        self.assertEqual(short_names["Filter Decay Time"], "Fdec")
+        self.assertEqual(short_names["Amp Attack Time"], "Attk")
+        self.assertEqual(short_names["Amp Decay Time"], "Dec")
+        self.assertEqual(short_names["Amp Hold Time"], "Hold")
+        self.assertEqual(short_names["Amp Sustain Level"], "Sust")
+        self.assertEqual(short_names["Amp Release Time"], "Rel")
+        self.assertEqual(short_names["LFO1 Depth"], "LFO")
 
 
 class LogOnceCopyTests(unittest.TestCase):

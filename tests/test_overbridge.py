@@ -16,6 +16,8 @@ from OXI_E16_Selected.overbridge import (  # noqa: E402
     read_mode_name,
     voice_name,
 )
+from OXI_E16_Selected.config import DEFAULT_CONFIG  # noqa: E402
+from OXI_E16_Selected.labels import make_label  # noqa: E402
 from OXI_E16_Selected.tags import Tag  # noqa: E402
 
 
@@ -376,6 +378,61 @@ class ReadModeNameTests(unittest.TestCase):
     def test_none_when_unreadable(self):
         self.assertIsNone(read_mode_name(_StubParam("m")))
         self.assertIsNone(read_mode_name(_ModeParam("m", 3)))
+
+
+class DefaultOverbridgeLabelsTests(unittest.TestCase):
+    def test_default_short_names_produce_clean_labels_for_both_modes(self):
+        class _ContinuousMode(_StubParam):
+            is_quantized = False
+
+            def __init__(self, name: str, value: float):
+                super().__init__(name)
+                self.value = value
+
+            def str_for_value(self, value: float) -> str:
+                return f"{value:.2f}"
+
+        names = (
+            "T1 Filter Frequency",
+            "T1 Filter Resonance",
+            "T1 Filter Env. Depth",
+            "T1 Filter Decay Time",
+            "T1 Amp Attack Time",
+            "T1 Amp Decay Time",
+            "T1 Amp Hold Time",
+            "T1 Amp Sustain Level",
+            "T1 Amp Release Time",
+            "T1 LFO1 Depth",
+        )
+        short_names = DEFAULT_CONFIG.short_names_dict()
+
+        ahd = collect_voice_candidates(
+            _StubTrack("ST T1 Kick"),
+            _host(*names, _ContinuousMode("T1 Amp Mode", 0.0)),
+            DEFAULT_CONFIG.overbridge_voice_track_prefix,
+            DEFAULT_CONFIG.overbridge_voices_dict(),
+            DEFAULT_CONFIG.overbridge_modes_dict(),
+            DEFAULT_CONFIG.overbridge_parameter_order,
+        )
+        self.assertEqual(ahd.problems, [])
+        self.assertEqual(
+            [make_label(tag.name, short_names) for _, tag in ahd.candidates],
+            ["Freq", "Res", "Fdep", "Fdec", "Attk", "Dec", "Hold", "LFO"],
+        )
+
+        adsr = collect_voice_candidates(
+            _StubTrack("ST T1 Kick"),
+            _host(*names, _ContinuousMode("T1 Amp Mode", 1.0)),
+            DEFAULT_CONFIG.overbridge_voice_track_prefix,
+            DEFAULT_CONFIG.overbridge_voices_dict(),
+            DEFAULT_CONFIG.overbridge_modes_dict(),
+            DEFAULT_CONFIG.overbridge_parameter_order,
+        )
+        self.assertEqual(adsr.problems, [])
+        self.assertEqual(
+            [make_label(tag.name, short_names) for _, tag in adsr.candidates[:8]],
+            ["Freq", "Res", "Fdep", "Fdec", "Attk", "Dec", "Sust", "Rel"],
+        )
 
 
 if __name__ == "__main__":

@@ -48,8 +48,16 @@ TAG_PREFIX = "!"
 # Optional Short-name Table: maps full parameter names (matched case-insensitively)
 # to hand-picked 4-character Labels, taking priority over automatic abbreviation.
 SHORT_NAMES: dict[str, str] = {
-    # "Filter Cutoff": "Cut",
-    # "Dry/Wet": "Mix",
+    "Filter Frequency": "Freq",
+    "Filter Resonance": "Res",
+    "Filter Env. Depth": "Fdep",
+    "Filter Decay Time": "Fdec",
+    "Amp Attack Time": "Attk",
+    "Amp Decay Time": "Dec",
+    "Amp Hold Time": "Hold",
+    "Amp Sustain Level": "Sust",
+    "Amp Release Time": "Rel",
+    "LFO1 Depth": "LFO",
 }
 
 # Overbridge (Elektron Syntakt) support. The Overbridge plug-in lives on the track
@@ -121,7 +129,18 @@ class E16Config:
         {"source": SOURCE_SELECTED_SENDS, "encoders": tuple(range(13, 17))},
     )
     tag_prefix: str = "!"
-    short_names: tuple[tuple[str, str], ...] = ()
+    short_names: tuple[tuple[str, str], ...] = (
+        ("Filter Frequency", "Freq"),
+        ("Filter Resonance", "Res"),
+        ("Filter Env. Depth", "Fdep"),
+        ("Filter Decay Time", "Fdec"),
+        ("Amp Attack Time", "Attk"),
+        ("Amp Decay Time", "Dec"),
+        ("Amp Hold Time", "Hold"),
+        ("Amp Sustain Level", "Sust"),
+        ("Amp Release Time", "Rel"),
+        ("LFO1 Depth", "LFO"),
+    )
     overbridge_host_track_name: str = "Overbridge"
     overbridge_voice_track_prefix: str = "ST "
     overbridge_voices: tuple[tuple[str, str], ...] = ()
@@ -376,11 +395,15 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         errors.append(f"{cc_error}; using the factory ENCODER_CCS")
         encoder_ccs = defaults.encoder_ccs
 
-    short_names_raw = raw.get("SHORT_NAMES", {})
-    short_names: list[tuple[str, str]] = []
+    short_names_raw = raw.get("SHORT_NAMES", defaults.short_names_dict())
     if not isinstance(short_names_raw, Mapping):
-        errors.append("SHORT_NAMES must be a dictionary of text to text; ignoring it")
+        errors.append(
+            "SHORT_NAMES must be a dictionary of text to text; "
+            "using the factory default"
+        )
+        short_names = list(defaults.short_names)
     else:
+        short_names = []
         for key, value in short_names_raw.items():
             if isinstance(key, str) and isinstance(value, str):
                 short_names.append((key, value))
