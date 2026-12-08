@@ -210,7 +210,12 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
         self.assertNotIn("P29", problems[0])
 
 
-_RULES = {"Amp Mode": {"AHD": (), "ADSR": ("Amp Hold Time",)}}
+_RULES = {
+    "Amp Mode": {
+        "AHD": ("Amp Sustain Level", "Amp Release Time"),
+        "ADSR": ("Amp Hold Time",),
+    }
+}
 
 
 def _amp_host(mode: _ModeParam) -> _StubTrack:
@@ -218,6 +223,8 @@ def _amp_host(mode: _ModeParam) -> _StubTrack:
         "T1 Amp Attack Time",
         "T1 Amp Decay Time",
         "T1 Amp Hold Time",
+        "T1 Amp Sustain Level",
+        "T1 Amp Release Time",
         mode,
         "T2 Amp Hold Time",
     )
@@ -239,7 +246,15 @@ class ModeRuleTests(unittest.TestCase):
 
     def test_adsr_mode_hides_hold(self):
         _, labels = self._labels(_ModeParam("T1 Amp Mode", 1))
-        self.assertEqual(labels, ["Amp Attack Time", "Amp Decay Time"])
+        self.assertEqual(
+            labels,
+            [
+                "Amp Attack Time",
+                "Amp Decay Time",
+                "Amp Sustain Level",
+                "Amp Release Time",
+            ],
+        )
 
     def test_names_and_modes_ignore_case(self):
         rules = {"amp mode": {"adsr": ("amp hold time",)}}
@@ -247,8 +262,10 @@ class ModeRuleTests(unittest.TestCase):
         self.assertNotIn("Amp Hold Time", labels)
 
     def test_unknown_mode_name_hides_nothing(self):
-        _, labels = self._labels(_ModeParam("T1 Amp Mode", 1, ("A", "B")))
+        result, labels = self._labels(_ModeParam("T1 Amp Mode", 1, ("A", "B")))
         self.assertIn("Amp Hold Time", labels)
+        self.assertIn("Amp Sustain Level", labels)
+        self.assertIn("'B'", result.problems[0])
 
     def test_unreadable_mode_shows_everything_and_reports(self):
         mode = _ModeParam("T1 Amp Mode", 5)  # index outside value_items

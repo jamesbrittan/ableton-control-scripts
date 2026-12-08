@@ -111,7 +111,12 @@ class E16ConfigValidationTests(unittest.TestCase):
     def test_overbridge_modes_default_and_custom(self):
         self.assertEqual(
             DEFAULT_CONFIG.overbridge_modes_dict(),
-            {"Amp Mode": {"AHD": (), "ADSR": ("Amp Hold Time",)}},
+            {
+                "Amp Mode": {
+                    "AHD": ("Amp Sustain Level", "Amp Release Time"),
+                    "ADSR": ("Amp Hold Time",),
+                }
+            },
         )
         cfg, errors = validate_config(
             {"OVERBRIDGE_MODES": {"Amp Mode": {"ADSR": ["Amp Hold Time"]}}}

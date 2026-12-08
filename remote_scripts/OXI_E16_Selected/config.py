@@ -69,7 +69,7 @@ OVERBRIDGE_VOICES: dict[str, str] = {}
 # without the prefix) to hide while the voice is in that mode.
 OVERBRIDGE_MODES: dict[str, dict[str, tuple[str, ...]]] = {
     "Amp Mode": {
-        "AHD": (),
+        "AHD": ("Amp Sustain Level", "Amp Release Time"),
         "ADSR": ("Amp Hold Time",),
     },
 }
@@ -108,7 +108,13 @@ class E16Config:
     overbridge_voice_track_prefix: str = "ST "
     overbridge_voices: tuple[tuple[str, str], ...] = ()
     overbridge_modes: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
-        ("Amp Mode", (("AHD", ()), ("ADSR", ("Amp Hold Time",)))),
+        (
+            "Amp Mode",
+            (
+                ("AHD", ("Amp Sustain Level", "Amp Release Time")),
+                ("ADSR", ("Amp Hold Time",)),
+            ),
+        ),
     )
     send_sysex_values: bool = False
     sysex_manufacturer_id: int = 0x7D

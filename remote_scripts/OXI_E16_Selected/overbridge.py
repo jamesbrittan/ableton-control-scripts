@@ -172,9 +172,17 @@ def _apply_mode_rules(
                 f"'{track_name}'; showing every parameter"
             )
             continue
+        matched = False
         for rule_mode, names in rules.items():
             if rule_mode.casefold() == mode.casefold():
+                matched = True
                 hidden.update(name.casefold() for name in names)
+        if not matched:
+            problems.append(
+                f"'{label}' is set to '{mode}', which OVERBRIDGE_MODES has no rule "
+                f"for (it has {', '.join(repr(m) for m in rules)}); "
+                "showing every parameter"
+            )
 
     kept = [(p, label) for p, label in kept if label.casefold() not in hidden]
     return kept, mode_parameters, problems
