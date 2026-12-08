@@ -11,7 +11,6 @@ assert tests
 from OXI_E16_Selected.sysex import (  # noqa: E402
     CMD_HELLO,
     CMD_LABEL,
-    CMD_PRESS,
     CMD_TITLE,
     CMD_VALUE,
     DEFAULT_MANUFACTURER_ID,
@@ -208,34 +207,6 @@ class SysExDecodingTests(unittest.TestCase):
             Message(kind=MessageKind.HELLO),
         )
 
-    def test_decodes_press_for_all_encoders(self):
-        for idx0 in range(16):
-            with self.subTest(idx0=idx0):
-                self.assertEqual(
-                    decode(
-                        (
-                            SYSEX_START,
-                            DEFAULT_MANUFACTURER_ID,
-                            CMD_PRESS,
-                            idx0,
-                            SYSEX_END,
-                        )
-                    ),
-                    Message(kind=MessageKind.PRESS, encoder_index=idx0),
-                )
-
-    def test_rejects_press_with_invalid_encoder_index_or_length(self):
-        for bad in (
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, SYSEX_END),
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, -1, SYSEX_END),
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, 16, SYSEX_END),
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, 0x80, SYSEX_END),
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, True, SYSEX_END),
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, 0, 0, SYSEX_END),
-        ):
-            with self.subTest(bad=bad):
-                self.assertIsNone(decode(bad))
-
     def test_decodes_with_custom_manufacturer_id(self):
         self.assertEqual(
             decode((SYSEX_START, 0x42, CMD_HELLO, SYSEX_END), manufacturer_id=0x42),
@@ -261,7 +232,7 @@ class SysExDecodingTests(unittest.TestCase):
                 CMD_LABEL,
                 SYSEX_END,
             ),  # outgoing cmd
-            (SYSEX_START, DEFAULT_MANUFACTURER_ID, CMD_PRESS, SYSEX_END),  # missing index
+            (SYSEX_START, DEFAULT_MANUFACTURER_ID, 0x05, SYSEX_END),  # unknown cmd
             (SYSEX_START, DEFAULT_MANUFACTURER_ID, 0x06, SYSEX_END),  # unknown cmd
             (
                 SYSEX_START,

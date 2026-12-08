@@ -418,16 +418,12 @@ class E16DisplayTests(unittest.TestCase):
         display.refresh(plan, track)
         self.assertEqual(sent, [encode_title("Brass")])
 
-    def test_decode_incoming_sysex_handles_hello_press_and_junk(self):
+    def test_decode_incoming_sysex_handles_hello_and_junk(self):
         display = E16Display(send_midi=lambda _frame: None, manufacturer_id=0x7D)
 
         self.assertEqual(
             display.decode_incoming_sysex((CMD_HELLO,)),
             Message(kind=MessageKind.HELLO),
-        )
-        self.assertEqual(
-            display.decode_incoming_sysex((0x05, 6)),
-            Message(kind=MessageKind.PRESS, encoder_index=6),
         )
         self.assertIsNone(display.decode_incoming_sysex((0x99,)))
         self.assertIsNone(display.decode_incoming_sysex(()))

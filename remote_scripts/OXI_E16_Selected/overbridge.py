@@ -15,7 +15,6 @@ This module imports only the Python standard library and local pure modules
 (never ``Live`` or ``ableton``) so it can be unit-tested with stub objects.
 """
 
-import math
 import re
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
@@ -40,10 +39,6 @@ ModeRules = Mapping[str, Mapping[str, Sequence[str]]]
 # ``# ST T1 Kick`` or ``4 ST T1 Kick``). Using ``[0-9]`` rather than ``\d``
 # keeps matching to ASCII digits.
 _TRACK_NUMBER_PREFIX_RE = re.compile(r"^(?:#|[0-9]+)[ \t._-]*")
-
-# Parameter labels (case-folded) whose encoder press toggles the voice's Amp Mode.
-AMP_MODE_TOGGLE_SOURCES = frozenset(("amp hold time", "amp sustain level"))
-_AMP_MODE_LABEL = "amp mode"
 
 # How many parameter names to list in a "nothing matched" log message.
 _MAX_LISTED_NAMES = 12
@@ -327,88 +322,3 @@ def collect_voice_candidates(
         ],
         [],
     )
-
-
-def _is_finite_number(value: Any) -> bool:
-    """Return True for a finite int or float (excluding bools, NaN and inf)."""
-    return (
-        isinstance(value, (int, float))
-        and not isinstance(value, bool)
-        and math.isfinite(value)
-    )
-
-
-def _find_amp_mode_parameter(mode_parameters: Sequence[Any]) -> Any | None:
-    """Return the first valid ``Amp Mode`` parameter in ``mode_parameters``."""
-    for param in mode_parameters:
-        if not is_valid_obj(param):
-            continue
-        name = read_attr(param, "name", "")
-        if not isinstance(name, str):
-            continue
-        lowered = name.strip().casefold()
-        if lowered == _AMP_MODE_LABEL:
-            return param
-        if lowered.endswith(_AMP_MODE_LABEL):
-            before = lowered[: -len(_AMP_MODE_LABEL)]
-            if before and before[-1] in _SEPARATORS:
-                return param
-    return None
-
-
-def toggle_amp_mode_for_encoder(
-    encoder_num: int,
-    source_names: Mapping[int, str],
-    mode_parameters: Sequence[Any],
-) -> tuple[bool, str | None]:
-    """Toggle the Voice Track's Amp Mode when ``Hold`` or ``Sust`` is pressed.
-
-    Args:
-        encoder_num: 1-based E16 encoder number (1-16) that was pressed.
-        source_names: Current ``MappingPlan.source_names`` (1-based encoder ->
-            raw parameter name without voice prefix).
-        mode_parameters: The Selected Voice Track's Overbridge mode parameters.
-
-    Returns:
-        ``(toggled, problem)``. Returns ``(False, None)`` silently when the
-        pressed encoder is not mapped to ``Amp Hold Time`` or
-        ``Amp Sustain Level``. Never raises.
-    """
-    source_name = source_names.get(encoder_num, "")
-    if not isinstance(source_name, str):
-        return False, None
-    if source_name.strip().casefold() not in AMP_MODE_TOGGLE_SOURCES:
-        return False, None
-
-    param = _find_amp_mode_parameter(mode_parameters)
-    if param is None:
-        return (
-            False,
-            "Cannot toggle Amp Mode: no 'Amp Mode' parameter is exposed for "
-            "the selected Voice Track",
-        )
-
-    param_name = read_attr(param, "name", "Amp Mode")
-    if not read_attr(param, "is_enabled", True):
-        return False, f"Cannot toggle '{param_name}': parameter is disabled"
-
-    value = read_attr(param, "value")
-    param_min = read_attr(param, "min", 0.0)
-    param_max = read_attr(param, "max", 1.0)
-    if not (
-        _is_finite_number(value)
-        and _is_finite_number(param_min)
-        and _is_finite_number(param_max)
-        and param_max > param_min
-    ):
-        return False, f"Cannot toggle '{param_name}': unreadable parameter range"
-
-    # Toggle across the midpoint so both continuous (0.0..1.0) and 2-state
-    # quantised parameters flip cleanly between their two ends.
-    midpoint = (param_min + param_max) / 2.0
-    target = param_max if value < midpoint else param_min
-    try:
-        param.value = target
-    except Exception as exc:  # Never raise into Live.
-        return False, f"Could not toggle '{param_name}': {exc}"
-    return True, None
