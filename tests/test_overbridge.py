@@ -359,6 +359,20 @@ class ReadModeNameTests(unittest.TestCase):
         param.str_for_value = lambda value: "ADSR" if value == 1 else "AHD"
         self.assertEqual(read_mode_name(param), "ADSR")
 
+    def test_continuous_parameter_skips_value_items_and_uses_str_for_value(self):
+        class _ContinuousModeParam:
+            value = 1.0
+            is_quantized = False
+
+            @property
+            def value_items(self):
+                raise RuntimeError("Only quantized parameters have value items")
+
+            def str_for_value(self, value: float) -> str:
+                return f"{value:.2f}"
+
+        self.assertEqual(read_mode_name(_ContinuousModeParam()), "1.00")
+
     def test_none_when_unreadable(self):
         self.assertIsNone(read_mode_name(_StubParam("m")))
         self.assertIsNone(read_mode_name(_ModeParam("m", 3)))

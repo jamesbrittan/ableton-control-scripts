@@ -190,7 +190,7 @@ When the Overbridge plug-in is hosted on one track and each Syntakt voice has it
 5. Select `ST T1`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
 6. **Amp envelope mode (AHD or ADSR):** expose `T1 Amp Mode` as well. Overbridge keeps the parameters of both modes exposed, so the script reads the mode and hides the ones that don't apply (by default `Amp Hold Time` in ADSR mode, and `Amp Sustain Level` and `Amp Release Time` in AHD mode), re-mapping the encoders when you change the mode. `Amp Mode` itself is never put on an encoder. Edit `OVERBRIDGE_MODES` to change what each mode hides. If the script can't read the mode, it shows every parameter and logs why.
 
-If nothing matches, `Log.txt` lists the parameter names Live can see. Reselect the track after changing the Configure list, because Live gives no notification for it.
+If nothing matches, `Log.txt` lists the parameter names Live can see. Reselect the track after changing the Configure list, because Live gives no notification for it. If Labels appear on the E16 but some encoders do not respond, check Live's `Cmd+M` MIDI Mappings list for stale manual mappings on those CCs or parameters.
 
 ### How Labels and the Short-name Table work
 
@@ -243,8 +243,8 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | `OVERBRIDGE_HOST_TRACK_NAME` | `"Overbridge"` | Name of the Overbridge Host Track (case-insensitive) |
 | `OVERBRIDGE_VOICE_TRACK_PREFIX` | `"ST "` | Track-name prefix marking a Voice Track (the space matters) |
 | `OVERBRIDGE_VOICES` | `{}` | Optional map from a voice name to the prefix its Overbridge parameters use |
-| `OVERBRIDGE_PARAMETER_ORDER` | Filter Frequency, Resonance, Depth, Decay Time, Amp Attack, Decay, Hold, Sustain Level, Release Time, LFO Depth | Order a voice's parameters take encoders (names without the voice prefix); unlisted ones follow in Live's order |
-| `OVERBRIDGE_MODES` | `Amp Mode`: AHD hides `Amp Sustain Level` and `Amp Release Time`, ADSR hides `Amp Hold Time` | Mode parameter (name without the voice prefix) → mode setting → parameters hidden in that mode |
+| `OVERBRIDGE_PARAMETER_ORDER` | Filter Frequency, Resonance, Filter Env. Depth, Filter Decay Time, Amp Attack, Decay, Hold, Sustain Level, Release Time, LFO1 Depth | Order a voice's parameters take encoders (names without the voice prefix); unlisted ones follow in Live's order |
+| `OVERBRIDGE_MODES` | `Amp Mode`: `0.00` (AHD) hides `Amp Sustain Level` and `Amp Release Time`, `1.00` (ADSR) hides `Amp Hold Time` | Mode parameter (name without the voice prefix) → mode setting → parameters hidden in that mode |
 | `SEND_SYSEX_VALUES` | `False` | Keep `False` with `lua/e16_live.e16script`; set `True` only if a custom Lua script reads 14-bit SysEx values |
 | `SYSEX_MANUFACTURER_ID` | `0x7D` | 7-bit SysEx manufacturer ID (`0x00–0x7F`) shared with the E16 Lua script |
 

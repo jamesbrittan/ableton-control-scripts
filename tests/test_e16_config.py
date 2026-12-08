@@ -110,9 +110,10 @@ class E16ConfigValidationTests(unittest.TestCase):
 
     def test_overbridge_parameter_order_default_and_validation(self):
         self.assertEqual(
-            DEFAULT_CONFIG.overbridge_parameter_order[:2],
-            ("Filter Frequency", "Filter Resonance"),
+            DEFAULT_CONFIG.overbridge_parameter_order[:3],
+            ("Filter Frequency", "Filter Resonance", "Filter Env. Depth"),
         )
+        self.assertEqual(DEFAULT_CONFIG.overbridge_parameter_order[-1], "LFO1 Depth")
         cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": ["B", "A"]})
         self.assertEqual((cfg.overbridge_parameter_order, errors), (("B", "A"), []))
         cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": []})
@@ -127,8 +128,8 @@ class E16ConfigValidationTests(unittest.TestCase):
             DEFAULT_CONFIG.overbridge_modes_dict(),
             {
                 "Amp Mode": {
-                    "AHD": ("Amp Sustain Level", "Amp Release Time"),
-                    "ADSR": ("Amp Hold Time",),
+                    "0.00": ("Amp Sustain Level", "Amp Release Time"),
+                    "1.00": ("Amp Hold Time",),
                 }
             },
         )

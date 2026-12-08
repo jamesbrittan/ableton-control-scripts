@@ -69,24 +69,26 @@ OVERBRIDGE_VOICES: dict[str, str] = {}
 OVERBRIDGE_PARAMETER_ORDER: tuple[str, ...] = (
     "Filter Frequency",
     "Filter Resonance",
-    "Filter Depth",
+    "Filter Env. Depth",
     "Filter Decay Time",
     "Amp Attack Time",
     "Amp Decay Time",
     "Amp Hold Time",
     "Amp Sustain Level",
     "Amp Release Time",
-    "LFO Depth",
+    "LFO1 Depth",
 )
 # Mode-aware parameters. Overbridge keeps every parameter exposed whatever mode
 # a voice is in, so this says which to hide. Each key is a mode parameter (the
 # part of its name after the voice prefix, so "Amp Mode" for "T1 Amp Mode"). It
 # is never mapped itself. Under it, each mode setting lists the parameters (also
 # without the prefix) to hide while the voice is in that mode.
+# Overbridge exposes Amp Mode as a continuous 0.00-1.00 parameter rather than
+# a named dropdown: 0.00 is AHD and 1.00 is ADSR.
 OVERBRIDGE_MODES: dict[str, dict[str, tuple[str, ...]]] = {
     "Amp Mode": {
-        "AHD": ("Amp Sustain Level", "Amp Release Time"),
-        "ADSR": ("Amp Hold Time",),
+        "0.00": ("Amp Sustain Level", "Amp Release Time"),
+        "1.00": ("Amp Hold Time",),
     },
 }
 
@@ -126,21 +128,21 @@ class E16Config:
     overbridge_parameter_order: tuple[str, ...] = (
         "Filter Frequency",
         "Filter Resonance",
-        "Filter Depth",
+        "Filter Env. Depth",
         "Filter Decay Time",
         "Amp Attack Time",
         "Amp Decay Time",
         "Amp Hold Time",
         "Amp Sustain Level",
         "Amp Release Time",
-        "LFO Depth",
+        "LFO1 Depth",
     )
     overbridge_modes: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
         (
             "Amp Mode",
             (
-                ("AHD", ("Amp Sustain Level", "Amp Release Time")),
-                ("ADSR", ("Amp Hold Time",)),
+                ("0.00", ("Amp Sustain Level", "Amp Release Time")),
+                ("1.00", ("Amp Hold Time",)),
             ),
         ),
     )

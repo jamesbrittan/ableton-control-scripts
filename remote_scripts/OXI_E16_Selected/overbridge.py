@@ -146,19 +146,22 @@ class VoiceMapping(NamedTuple):
 
 
 def read_mode_name(parameter: Any) -> str | None:
-    """Return the current setting of a quantised parameter as text, or ``None``.
+    """Return the current setting of a mode parameter as text, or ``None``.
 
-    Live lists a quantised parameter's settings in ``value_items`` (for
-    example ``("AHD", "ADSR")``) and ``value`` is the index of the current
-    one. ``str_for_value`` is the fallback.
+    For a quantised parameter Live lists setting names in ``value_items``
+    indexed by ``value``. For a continuous plug-in parameter (such as
+    Overbridge's ``Amp Mode``, where reading ``value_items`` raises
+    ``RuntimeError``), fall back to ``str_for_value(value)`` (e.g. ``"0.00"``
+    or ``"1.00"``).
     """
     value = read_attr(parameter, "value")
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    items = read_items(parameter, "value_items")
-    index = int(round(value))
-    if 0 <= index < len(items) and isinstance(items[index], str):
-        return items[index]
+    if read_attr(parameter, "is_quantized", True):
+        items = read_items(parameter, "value_items")
+        index = int(round(value))
+        if 0 <= index < len(items) and isinstance(items[index], str):
+            return items[index]
     str_for_value = read_attr(parameter, "str_for_value")
     if callable(str_for_value):
         try:
