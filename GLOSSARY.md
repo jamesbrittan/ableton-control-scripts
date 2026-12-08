@@ -53,7 +53,7 @@ The track that hosts Elektron's Overbridge plug-in for a Syntakt, named `Overbri
 _Avoid_: Plug-in track
 
 **Voice Track**:
-A track whose name starts with the voice prefix (default `ST `, including the space), such as `ST Kick`. While it is selected, the Overbridge Host Track's configured parameters whose names start with the voice name fill any free Selected Track encoders.
+A track whose name starts with the voice prefix (default `ST `, including the space), such as `ST T1` (the number is Overbridge's own track number). While it is selected, the Overbridge Host Track's configured parameters whose names start with the voice name fill any free Selected Track encoders.
 _Avoid_: Syntakt track, ST track
 
 **Encoder Section**:

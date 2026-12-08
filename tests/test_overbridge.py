@@ -126,6 +126,19 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual([p.name for p, _ in candidates], ["T1 Cutoff"])
 
+    def test_st_t_number_track_name_matches_overbridge_names(self):
+        host = _host(
+            "T1 Filter Frequency", "T10 Filter Frequency", "T2 Filter Frequency"
+        )
+        candidates, problems = collect_voice_candidates(
+            _StubTrack("ST T1"), host, "ST ", {}
+        )
+        self.assertEqual(problems, [])
+        self.assertEqual(
+            [(p.name, t.name) for p, t in candidates],
+            [("T1 Filter Frequency", "Filter Frequency")],
+        )
+
     def test_first_word_of_voice_name_is_a_fallback_prefix(self):
         host = _host("T1 Filter Frequency", "T10 Filter Frequency", "Kick Drive")
         candidates, problems = collect_voice_candidates(

@@ -184,10 +184,10 @@ Set up a scene for Ableton Live in the **OXI App**:
 When the Overbridge plug-in is hosted on one track and each Syntakt voice has its own track, the E16 can control the plug-in from the voice tracks, with the same LED-ring feedback as Tagged Parameters.
 
 1. Name the track hosting the plug-in `Overbridge` (the Overbridge Host Track).
-2. Name each voice's track with the prefix `ST ` (including the space), for example `ST Kick` (a Voice Track).
+2. Name each voice's track `ST T1`, `ST T2` and so on, matching Overbridge's own track numbers (`ST T9` for the first analogue track, as the plug-in names those `T9 …`). The prefix `ST ` (including the space) marks a Voice Track. Anything after the number is ignored, so `ST T1 Kick` also works.
 3. On the Overbridge plug-in, press **Configure** (the wrench) and click the parameters you want. Live only exposes configured parameters, and they appear in the order you add them. Save the plug-in as a preset to keep the list.
-4. A parameter belongs to a voice when its name starts with the voice name followed by a space, colon, dash, underscore or dot (`Kick Cutoff`, `Kick: Reso`). Overbridge names parameters by its own track number (`T1 Filter Frequency`), so either name the track with that number (`ST T1 Kick`, whose first word `T1` is tried as the prefix) or map the voice to its prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}`. The Labels come out as `FlFr`, `FlRs`, `AmAT` and so on; use `SHORT_NAMES` (for example `"Filter Frequency": "Freq"`) for friendlier ones.
-5. Select `ST Kick`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
+4. A parameter belongs to a voice when its name starts with the voice name followed by a space, colon, dash, underscore or dot (`T1 Cutoff`, `T1: Reso`). Overbridge names parameters by its own track number (`T1 Filter Frequency`), which is why the track name carries the number. To use other track names instead, map each voice to its prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}` for a track called `ST Kick`. The Labels come out as `FlFr`, `FlRs`, `AmAT` and so on; use `SHORT_NAMES` (for example `"Filter Frequency": "Freq"`) for friendlier ones.
+5. Select `ST T1`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
 
 If nothing matches, `Log.txt` lists the parameter names Live can see. Reselect the track after changing the Configure list, because Live gives no notification for it.
 
