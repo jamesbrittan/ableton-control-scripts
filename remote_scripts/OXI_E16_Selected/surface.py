@@ -19,6 +19,7 @@ from .config import DEFAULT_CONFIG, load_config
 from .display import E16Display
 from .log_once import OnceLogger
 from .mapping import apply_encoder_plan, build_encoder_plan, read_items
+from .overbridge import collect_voice_candidates, find_host_track
 from .sysex import SYSEX_START, MessageKind
 from .watch import StructureWatcher
 
@@ -202,8 +203,21 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             main_track = self.song.master_track
             return_tracks = read_items(self.song, "return_tracks")
 
+            overbridge_host = find_host_track(
+                read_items(self.song, "tracks"),
+                self._config.overbridge_host_track_name,
+            )
+            voice_candidates, voice_problems = collect_voice_candidates(
+                selected_track,
+                overbridge_host,
+                self._config.overbridge_voice_track_prefix,
+                self._config.overbridge_voices_dict(),
+            )
+            for problem in voice_problems:
+                self._log(problem)
+
             if self._watcher is not None:
-                self._watcher.rebuild(selected_track, main_track)
+                self._watcher.rebuild(selected_track, main_track, overbridge_host)
 
             plan = build_encoder_plan(
                 sections=self._config.sections,
@@ -211,6 +225,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 main_track=main_track,
                 tag_prefix=self._config.tag_prefix,
                 return_tracks=return_tracks,
+                extra_selected_candidates=voice_candidates,
             )
             for warning in plan.warnings:
                 self._log(warning)

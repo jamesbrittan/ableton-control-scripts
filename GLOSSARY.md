@@ -48,6 +48,14 @@ _Avoid_: Takeover, snap
 A Rack macro (in any Rack on a track, including nested Racks) whose name starts with the tag prefix (default `!`), optionally followed by the encoder number it belongs on, as in `!5 Cutoff`. Only Tagged Parameters appear on the E16's macro encoders; untagged macros are left to Push.
 _Avoid_: Macro (on its own), focus device
 
+**Overbridge Host Track**:
+The track that hosts Elektron's Overbridge plug-in for a Syntakt, named `Overbridge` by default. Live only lists the plug-in parameters the user has added with the plug-in's Configure button.
+_Avoid_: Plug-in track
+
+**Voice Track**:
+A track whose name starts with the voice prefix (default `ST `, including the space), such as `ST Kick`. While it is selected, the Overbridge Host Track's configured parameters whose names start with the voice name fill any free Selected Track encoders.
+_Avoid_: Syntakt track, ST track
+
 **Encoder Section**:
 A group of E16 encoders that share one source. By default: encoders 1–8 show the Selected Track's Tagged Parameters, 9–12 show the Main Track's Tagged Parameters (whatever is selected), and 13–16 show the Selected Track's Sends A–D. A Tagged Parameter only lands in the section for its own track.
 _Avoid_: Row, bank, page

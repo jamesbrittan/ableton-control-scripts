@@ -158,6 +158,7 @@ def build_encoder_plan(
     main_track: Any,
     tag_prefix: str,
     return_tracks: Sequence[Any] = (),
+    extra_selected_candidates: Sequence[tuple[Any, Tag]] = (),
 ) -> MappingPlan:
     """Resolve which Live parameter each E16 encoder (1-16) should control.
 
@@ -168,6 +169,10 @@ def build_encoder_plan(
         tag_prefix: Prefix identifying Tagged Parameters (default ``"!"``).
         return_tracks: Live's ``song.return_tracks`` sequence, used to supply
             raw return track names for send encoder Labels.
+        extra_selected_candidates: ``(parameter, Tag)`` pairs from outside the
+            Selected Track's Racks (the Overbridge parameters of a Voice
+            Track). They go after the Rack Tagged Parameters, so they only
+            fill encoders those leave free.
 
     Returns:
         A :class:`MappingPlan` mapping assigned 1-based encoder numbers to
@@ -186,6 +191,7 @@ def build_encoder_plan(
         []
         if selected_is_main
         else collect_tagged_candidates(selected_track, tag_prefix)
+        + list(extra_selected_candidates)
     )
     main_candidates = collect_tagged_candidates(main_track, tag_prefix)
 

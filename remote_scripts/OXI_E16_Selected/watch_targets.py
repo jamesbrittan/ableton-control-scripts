@@ -21,6 +21,7 @@ from .mapping import is_valid_obj, iter_racks, read_items, visible_rack_macros
 # Live Object Model event names watched by ``watch.py``.
 EVENT_SELECTED_TRACK = "selected_track"
 EVENT_RETURN_TRACKS = "return_tracks"
+EVENT_TRACKS = "tracks"
 EVENT_DEVICES = "devices"
 EVENT_CHAINS = "chains"
 EVENT_VISIBLE_MACRO_COUNT = "visible_macro_count"
@@ -57,6 +58,7 @@ def _watched_tracks(selected_track: Any, main_track: Any) -> tuple[Any, ...]:
 def collect_watch_subscriptions(
     selected_track: Any,
     main_track: Any,
+    overbridge_host: Any = None,
 ) -> tuple[WatchSubscription, ...]:
     """Collect every dynamic listener needed for the current Selected and Main Tracks.
 
@@ -69,6 +71,9 @@ def collect_watch_subscriptions(
     Args:
         selected_track: Live's current ``song.view.selected_track`` (or None).
         main_track: Live's ``song.master_track`` (or None).
+        overbridge_host: the Overbridge Host Track (or None). Its ``name`` and
+            ``devices`` are watched so the E16 notices the plug-in being
+            added, removed or the track renamed.
 
     Returns:
         An ordered tuple of :class:`WatchSubscription` entries. Missing or
@@ -93,5 +98,13 @@ def collect_watch_subscriptions(
             for macro in visible_rack_macros(rack):
                 if is_valid_obj(macro):
                     subscriptions.append(WatchSubscription(macro, EVENT_NAME))
+
+    watched = _watched_tracks(selected_track, main_track)
+    # ``==`` again, not ``in`` with ``is``: see _watched_tracks.
+    if is_valid_obj(overbridge_host) and not any(
+        overbridge_host == track for track in watched
+    ):
+        subscriptions.append(WatchSubscription(overbridge_host, EVENT_NAME))
+        subscriptions.append(WatchSubscription(overbridge_host, EVENT_DEVICES))
 
     return tuple(subscriptions)

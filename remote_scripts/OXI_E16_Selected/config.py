@@ -52,6 +52,17 @@ SHORT_NAMES: dict[str, str] = {
     # "Dry/Wet": "Mix",
 }
 
+# Overbridge (Elektron Syntakt) support. The Overbridge plug-in lives on the track
+# named OVERBRIDGE_HOST_TRACK_NAME. A track whose name starts with
+# OVERBRIDGE_VOICE_TRACK_PREFIX (keep the trailing space) is a Voice Track: while
+# it is selected, the plug-in's configured parameters whose names start with the
+# voice name fill any free Selected Track encoders.
+OVERBRIDGE_HOST_TRACK_NAME = "Overbridge"
+OVERBRIDGE_VOICE_TRACK_PREFIX = "ST "
+# Optional: map a voice name to a different parameter-name prefix, for example
+# {"Kick": "T1"} if the plug-in names that voice's parameters "T1 ...".
+OVERBRIDGE_VOICES: dict[str, str] = {}
+
 # Leave False with lua/e16_live.e16script (Live's native CC feedback moves the
 # E16 LED rings). Set True only if a custom Lua script reads 14-bit SysEx values.
 SEND_SYSEX_VALUES = False
@@ -82,6 +93,9 @@ class E16Config:
     )
     tag_prefix: str = "!"
     short_names: tuple[tuple[str, str], ...] = ()
+    overbridge_host_track_name: str = "Overbridge"
+    overbridge_voice_track_prefix: str = "ST "
+    overbridge_voices: tuple[tuple[str, str], ...] = ()
     send_sysex_values: bool = False
     sysex_manufacturer_id: int = 0x7D
 
@@ -93,6 +107,10 @@ class E16Config:
     def short_names_dict(self) -> dict[str, str]:
         """Return the Short-name Table as a plain dictionary."""
         return dict(self.short_names)
+
+    def overbridge_voices_dict(self) -> dict[str, str]:
+        """Return the Overbridge voice-prefix table as a plain dictionary."""
+        return dict(self.overbridge_voices)
 
 
 DEFAULT_CONFIG = E16Config()
@@ -216,6 +234,20 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         lambda value: isinstance(value, str) and value.strip() == value and value != "",
         "must be non-empty text with no surrounding spaces",
     )
+    overbridge_host_track_name = setting(
+        "OVERBRIDGE_HOST_TRACK_NAME",
+        defaults.overbridge_host_track_name,
+        lambda value: isinstance(value, str) and value.strip() != "",
+        "must be non-empty text",
+    )
+    # Unlike TAG_PREFIX, spaces matter here: "ST " (with its space) stops "STR"
+    # counting as a Voice Track, so only an empty prefix is rejected.
+    overbridge_voice_track_prefix = setting(
+        "OVERBRIDGE_VOICE_TRACK_PREFIX",
+        defaults.overbridge_voice_track_prefix,
+        lambda value: isinstance(value, str) and value != "",
+        "must be non-empty text",
+    )
     send_sysex_values = setting(
         "SEND_SYSEX_VALUES",
         defaults.send_sysex_values,
@@ -261,6 +293,22 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
                     f"SHORT_NAMES entry {_show(key)}: {_show(value)} must be text to text; ignoring it"
                 )
 
+    voices_raw = raw.get("OVERBRIDGE_VOICES", {})
+    overbridge_voices: list[tuple[str, str]] = []
+    if not isinstance(voices_raw, Mapping):
+        errors.append(
+            "OVERBRIDGE_VOICES must be a dictionary of text to text; ignoring it"
+        )
+    else:
+        for key, value in voices_raw.items():
+            if isinstance(key, str) and isinstance(value, str) and value.strip():
+                overbridge_voices.append((key, value))
+            else:
+                errors.append(
+                    f"OVERBRIDGE_VOICES entry {_show(key)}: {_show(value)} must be "
+                    "non-empty text to text; ignoring it"
+                )
+
     return (
         E16Config(
             midi_channel=midi_channel,
@@ -268,6 +316,9 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             sections=sections,
             tag_prefix=tag_prefix,
             short_names=tuple(short_names),
+            overbridge_host_track_name=overbridge_host_track_name,
+            overbridge_voice_track_prefix=overbridge_voice_track_prefix,
+            overbridge_voices=tuple(overbridge_voices),
             send_sysex_values=send_sysex_values,
             sysex_manufacturer_id=sysex_manufacturer_id,
         ),

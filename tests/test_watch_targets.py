@@ -125,6 +125,29 @@ class CollectWatchSubscriptionsTests(unittest.TestCase):
             ),
         )
 
+    def test_overbridge_host_name_and_devices_are_watched(self):
+        selected = _StubTrack("ST Kick", track_id=1)
+        main = _StubTrack("Main", track_id=2)
+        host = _StubTrack("Overbridge", track_id=3)
+
+        subs = collect_watch_subscriptions(selected, main, host)
+
+        self.assertEqual(
+            subs[-2:],
+            (
+                WatchSubscription(host, EVENT_NAME),
+                WatchSubscription(host, EVENT_DEVICES),
+            ),
+        )
+
+    def test_overbridge_host_not_watched_twice_when_already_selected(self):
+        host = _StubTrack("Overbridge", track_id=3)
+        main = _StubTrack("Main", track_id=2)
+
+        subs = collect_watch_subscriptions(host, main, _StubTrack("x", track_id=3))
+
+        self.assertEqual(len(subs), 3)  # selected name + devices, main devices
+
     def test_walks_racks_nested_chains_and_visible_macros_on_both_tracks(self):
         m_outer_tagged = _StubParam("!1 Cutoff")
         m_outer_untagged = _StubParam("Macro 2")

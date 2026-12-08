@@ -93,6 +93,33 @@ class E16ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(cfg, DEFAULT_CONFIG)
                 self.assertTrue(errors)
 
+    def test_overbridge_settings_accepted_and_keep_prefix_space(self):
+        cfg, errors = validate_config(
+            {
+                "OVERBRIDGE_HOST_TRACK_NAME": "OB Host",
+                "OVERBRIDGE_VOICE_TRACK_PREFIX": "SYN ",
+                "OVERBRIDGE_VOICES": {"Kick": "T1", "Snare": "T2"},
+            }
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(cfg.overbridge_host_track_name, "OB Host")
+        self.assertEqual(cfg.overbridge_voice_track_prefix, "SYN ")
+        self.assertEqual(
+            cfg.overbridge_voices_dict(), {"Kick": "T1", "Snare": "T2"}
+        )
+
+    def test_overbridge_defaults(self):
+        self.assertEqual(DEFAULT_CONFIG.overbridge_host_track_name, "Overbridge")
+        self.assertEqual(DEFAULT_CONFIG.overbridge_voice_track_prefix, "ST ")
+        self.assertEqual(DEFAULT_CONFIG.overbridge_voices_dict(), {})
+
+    def test_bad_overbridge_voice_entry_is_dropped_alone(self):
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_VOICES": {"Kick": "T1", "Snare": 2}}
+        )
+        self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1"})
+        self.assertEqual(len(errors), 1)
+
     def test_invalid_scalar_settings_fall_back_to_defaults(self):
         bad_cases = [
             {"MIDI_CHANNEL": 0},
@@ -104,6 +131,13 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"SHORT_NAMES": ["not", "a", "dict"]},
             {"SHORT_NAMES": {1: "Cut"}},
             {"SEND_SYSEX_VALUES": "yes"},
+            {"OVERBRIDGE_HOST_TRACK_NAME": ""},
+            {"OVERBRIDGE_HOST_TRACK_NAME": 5},
+            {"OVERBRIDGE_VOICE_TRACK_PREFIX": ""},
+            {"OVERBRIDGE_VOICE_TRACK_PREFIX": None},
+            {"OVERBRIDGE_VOICES": ["not", "a", "dict"]},
+            {"OVERBRIDGE_VOICES": {"Kick": 1}},
+            {"OVERBRIDGE_VOICES": {"Kick": " "}},
             {"SYSEX_MANUFACTURER_ID": 0x80},
         ]
         for raw in bad_cases:

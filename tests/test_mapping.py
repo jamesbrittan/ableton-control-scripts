@@ -14,6 +14,7 @@ from OXI_E16_Selected.mapping import (  # noqa: E402
     build_encoder_plan,
     collect_tagged_candidates,
 )
+from OXI_E16_Selected.tags import Tag  # noqa: E402
 
 
 class _StubParam:
@@ -164,6 +165,51 @@ class CollectTaggedCandidatesTests(unittest.TestCase):
 
 
 class BuildAndApplyEncoderPlanTests(unittest.TestCase):
+    def test_extra_candidates_fill_free_selected_encoders_after_rack_tags(self):
+        p_tagged = _StubParam("!Rack Tag")
+        p_numbered = _StubParam("!2 Numbered")
+        extra_a = _StubParam("Kick Cutoff")
+        extra_b = _StubParam("Kick Reso")
+        track = _StubTrack(
+            "ST Kick",
+            devices=(
+                _StubDevice(
+                    "FX",
+                    can_have_chains=True,
+                    macros=(p_tagged, p_numbered),
+                    visible_macro_count=2,
+                ),
+            ),
+        )
+
+        plan = build_encoder_plan(
+            DEFAULT_CONFIG.sections,
+            track,
+            _StubTrack("Main"),
+            "!",
+            extra_selected_candidates=[
+                (extra_a, Tag(number=None, name="Cutoff")),
+                (extra_b, Tag(number=None, name="Reso")),
+            ],
+        )
+
+        self.assertEqual(plan.parameters[1], p_tagged)
+        self.assertEqual(plan.parameters[2], p_numbered)
+        self.assertEqual(plan.parameters[3], extra_a)
+        self.assertEqual(plan.parameters[4], extra_b)
+        self.assertEqual(plan.source_names[3], "Cutoff")
+
+    def test_extra_candidates_ignored_when_main_track_selected(self):
+        main = _StubTrack("Main")
+        plan = build_encoder_plan(
+            DEFAULT_CONFIG.sections,
+            main,
+            main,
+            "!",
+            extra_selected_candidates=[(_StubParam("X"), Tag(None, "X"))],
+        )
+        self.assertEqual(plan.parameters, {})
+
     def test_selected_tagged_main_tagged_and_sends_mapping(self):
         p_hpf = _StubParam("!HPF")
         p_lpf = _StubParam("!LPF")

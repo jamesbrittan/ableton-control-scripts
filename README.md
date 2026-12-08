@@ -179,6 +179,18 @@ Set up a scene for Ableton Live in the **OXI App**:
 | Return Track A | `A-Reverb` | Encoder 13 (`selected_sends`) | `ARvr` |
 | Return Track B | `B-Delay` | Encoder 14 (`selected_sends`) | `BDly` |
 
+### Overbridge voices (Elektron Syntakt)
+
+When the Overbridge plug-in is hosted on one track and each Syntakt voice has its own track, the E16 can control the plug-in from the voice tracks, with the same LED-ring feedback as Tagged Parameters.
+
+1. Name the track hosting the plug-in `Overbridge` (the Overbridge Host Track).
+2. Name each voice's track with the prefix `ST ` (including the space), for example `ST Kick` (a Voice Track).
+3. On the Overbridge plug-in, press **Configure** (the wrench) and click the parameters you want. Live only exposes configured parameters, and they appear in the order you add them. Save the plug-in as a preset to keep the list.
+4. A parameter belongs to a voice when its name starts with the voice name followed by a space, colon, dash, underscore or dot (`Kick Cutoff`, `Kick: Reso`). If the plug-in names parameters another way, map each voice to its prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}`.
+5. Select `ST Kick`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
+
+If nothing matches, `Log.txt` lists the parameter names Live can see. Reselect the track after changing the Configure list, because Live gives no notification for it.
+
 ### How Labels and the Short-name Table work
 
 1. Each name is normalised to printable 7-bit ASCII (accented characters such as `é` become `e`).
@@ -227,6 +239,9 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout; each encoder 1–16 may appear in at most one section |
 | `TAG_PREFIX` | `"!"` | Prefix marking a Rack macro as a Tagged Parameter |
 | `SHORT_NAMES` | `{}` | Short-name Table mapping full parameter names to hand-picked 4-character Labels |
+| `OVERBRIDGE_HOST_TRACK_NAME` | `"Overbridge"` | Name of the Overbridge Host Track (case-insensitive) |
+| `OVERBRIDGE_VOICE_TRACK_PREFIX` | `"ST "` | Track-name prefix marking a Voice Track (the space matters) |
+| `OVERBRIDGE_VOICES` | `{}` | Optional map from a voice name to the prefix its Overbridge parameters use |
 | `SEND_SYSEX_VALUES` | `False` | Keep `False` with `lua/e16_live.e16script`; set `True` only if a custom Lua script reads 14-bit SysEx values |
 | `SYSEX_MANUFACTURER_ID` | `0x7D` | 7-bit SysEx manufacturer ID (`0x00–0x7F`) shared with the E16 Lua script |
 

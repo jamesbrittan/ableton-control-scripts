@@ -3,11 +3,12 @@
 Subclasses ``ableton.v2.base.EventObject`` per ``docs/adr/0002-framework-choice.md``.
 Owns every Live listener that triggers an E16 refresh:
 
-- static Song listeners (``song.view.selected_track`` and ``song.return_tracks``);
+- static Song listeners (``song.view.selected_track``, ``song.return_tracks``
+  and ``song.tracks``);
 - dynamic listeners rebuilt on every refresh for the Selected Track and Main
   Track (track ``devices``, Selected Track ``name`` for the Title, Rack
   ``chains`` and ``visible_macro_count``, chain ``devices``, and visible macro
-  ``name``).
+  ``name``), plus the Overbridge Host Track's ``name`` and ``devices``.
 
 Every listener only calls ``on_change()`` (which schedules a single batched
 refresh on Live's next tick); listeners never change the Live Set.
@@ -21,6 +22,7 @@ from ableton.v2.base import EventObject, Slot, has_event, listens, liveobj_valid
 from .watch_targets import (
     EVENT_RETURN_TRACKS,
     EVENT_SELECTED_TRACK,
+    EVENT_TRACKS,
     collect_watch_subscriptions,
 )
 
@@ -55,6 +57,10 @@ class StructureWatcher(EventObject):
                 if liveobj_valid(song.view):
                     self.__on_selected_track_changed.subject = song.view
                 self.__on_return_tracks_changed.subject = song
+                # Song.tracks is confirmed observable; it fires when a track
+                # is added, removed or moved, which can create or remove the
+                # Overbridge Host Track.
+                self.__on_tracks_changed.subject = song
             except Exception as exc:  # Never raise into Live.
                 self._log_problem(f"Could not attach Song listeners: {exc}")
 
@@ -64,6 +70,10 @@ class StructureWatcher(EventObject):
 
     @listens(EVENT_RETURN_TRACKS)
     def __on_return_tracks_changed(self) -> None:
+        self._notify_change()
+
+    @listens(EVENT_TRACKS)
+    def __on_tracks_changed(self) -> None:
         self._notify_change()
 
     def _notify_change(self) -> None:
@@ -120,14 +130,16 @@ class StructureWatcher(EventObject):
             return
         self._dynamic_slots.append(slot)
 
-    def rebuild(self, selected_track, main_track) -> None:
+    def rebuild(self, selected_track, main_track, overbridge_host=None) -> None:
         """Drop all old dynamic listeners and attach listeners for both tracks.
 
         Safe to call after a track or device is deleted: dead Live objects are
         skipped without raising.
         """
         self._clear_dynamic_slots()
-        for subscription in collect_watch_subscriptions(selected_track, main_track):
+        for subscription in collect_watch_subscriptions(
+            selected_track, main_track, overbridge_host
+        ):
             self._attach_dynamic_slot(subscription.subject, subscription.event_name)
 
     @property
