@@ -1,12 +1,23 @@
+--@assign id=1 abbr="Psh1" name="Push 1" desc="Send encoder 1 press to Live" p=true
+--@assign id=2 abbr="Psh2" name="Push 2" desc="Send encoder 2 press to Live" p=true
+--@assign id=3 abbr="Psh3" name="Push 3" desc="Send encoder 3 press to Live" p=true
+--@assign id=4 abbr="Psh4" name="Push 4" desc="Send encoder 4 press to Live" p=true
+--@assign id=5 abbr="Psh5" name="Push 5" desc="Send encoder 5 press to Live" p=true
+--@assign id=6 abbr="Psh6" name="Push 6" desc="Send encoder 6 press to Live" p=true
+--@assign id=7 abbr="Psh7" name="Push 7" desc="Send encoder 7 press to Live" p=true
+--@assign id=8 abbr="Psh8" name="Push 8" desc="Send encoder 8 press to Live" p=true
 -- OXI E16 companion Lua script for Ableton Live (OXI_E16_Selected).
 --
 -- Attached to the E16 scene while encoders 1-16 stay plain CC encoders (Live's
 -- native CC feedback drives the LED rings). Receives Labels and Title from
--- Live over SysEx on LIVE_PAGE, resets overlays when leaving LIVE_PAGE, and
--- sends a Hello message on startup or page return so Live repaints everything.
+-- Live over SysEx on LIVE_PAGE, resets overlays when leaving LIVE_PAGE, sends
+-- a Hello message on startup or page return so Live repaints everything, and
+-- forwards assigned encoder presses to Live (for example Hold/Sust to toggle
+-- Overbridge amp envelope mode).
 --
 -- OXI E16 Lua API functions used (v1.1.0 reference):
 --   controller.getPage()
+--   controller.onEncoderPress(enc)
 --   controller.onSysex(bytes)
 --   midi.sendSysex(output, bytes)
 --   page.onInit()
@@ -26,6 +37,7 @@ local SYSEX_END = 0xF7
 local CMD_LABEL = 0x01
 local CMD_TITLE = 0x03
 local CMD_HELLO = 0x04
+local CMD_PRESS = 0x05
 local NUM_ENCODERS = 16
 
 local HELLO_MSG = { SYSEX_START, MFR, CMD_HELLO, SYSEX_END }
@@ -66,6 +78,17 @@ function page.onPageChange(prev, curr)
         page.resetTitle()
     elseif curr == LIVE_PAGE then
         send_hello()
+    end
+end
+
+-- Forward an encoder button tap on LIVE_PAGE to Live as:
+--   05 Press: F0 7D 05 <idx 0-15> F7
+function controller.onEncoderPress(enc)
+    if enc.page == LIVE_PAGE and enc.index >= 1 and enc.index <= NUM_ENCODERS then
+        midi.sendSysex(
+            USB_OUT,
+            { SYSEX_START, MFR, CMD_PRESS, enc.index - 1, SYSEX_END }
+        )
     end
 end
 

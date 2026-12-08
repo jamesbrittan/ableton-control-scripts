@@ -19,7 +19,11 @@ from .config import DEFAULT_CONFIG, load_config
 from .display import E16Display
 from .log_once import OnceLogger
 from .mapping import apply_encoder_plan, build_encoder_plan, read_items
-from .overbridge import collect_voice_candidates, find_host_track
+from .overbridge import (
+    collect_voice_candidates,
+    find_host_track,
+    toggle_amp_mode_for_encoder,
+)
 from .sysex import SYSEX_START, MessageKind
 from .watch import StructureWatcher
 
@@ -39,6 +43,8 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         self._refresh_task = None
         self._force_resend = False
         self._watcher: StructureWatcher | None = None
+        self._last_source_names: dict[int, str] = {}
+        self._voice_mode_parameters: tuple = ()
 
         try:
             config, errors = load_config()
@@ -156,7 +162,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
 
     @listens("value")
     def _on_sysex_value(self, payload) -> None:
-        """Handle incoming E16 SysEx messages (``04`` Hello)."""
+        """Handle incoming E16 SysEx messages (``04`` Hello and ``05`` Press)."""
         if self._display is None:
             return
         try:
@@ -167,6 +173,21 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 # Defer full refresh + resend onto Live's next tick so the
                 # listener never mutates Live state directly.
                 self.schedule_refresh(force_resend=True)
+            elif (
+                message.kind is MessageKind.PRESS
+                and message.encoder_index is not None
+            ):
+                # Pressing Hold or Sust flips the selected Voice Track's Amp
+                # Mode; schedule_refresh() coalesces with Live's value listener.
+                toggled, problem = toggle_amp_mode_for_encoder(
+                    message.encoder_index + 1,
+                    self._last_source_names,
+                    self._voice_mode_parameters,
+                )
+                if problem is not None:
+                    self._log(problem)
+                if toggled:
+                    self.schedule_refresh()
         except Exception:  # Never raise into Live.
             self._log(
                 f"Unexpected error handling incoming SysEx:\n{traceback.format_exc()}"
@@ -236,6 +257,8 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             )
             for warning in plan.warnings:
                 self._log(warning)
+            self._last_source_names = dict(plan.source_names)
+            self._voice_mode_parameters = tuple(voice.mode_parameters)
 
             # Wrapping all connect_to / release_parameter calls in one
             # component_guard() produces a single MIDI map rebuild.

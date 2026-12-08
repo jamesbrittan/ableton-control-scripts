@@ -14,6 +14,7 @@ from OXI_E16_Selected.overbridge import (  # noqa: E402
     host_plugin_parameters,
     parameter_prefix,
     read_mode_name,
+    toggle_amp_mode_for_encoder,
     voice_name,
 )
 from OXI_E16_Selected.config import DEFAULT_CONFIG  # noqa: E402
@@ -433,6 +434,94 @@ class DefaultOverbridgeLabelsTests(unittest.TestCase):
             [make_label(tag.name, short_names) for _, tag in adsr.candidates[:8]],
             ["Freq", "Res", "Fdep", "Fdec", "Attk", "Dec", "Sust", "Rel"],
         )
+
+
+class ToggleAmpModeTests(unittest.TestCase):
+    class _WritableModeParam:
+        def __init__(
+            self,
+            name: str = "T1 Amp Mode",
+            value: float = 0.0,
+            *,
+            param_min: float = 0.0,
+            param_max: float = 1.0,
+            is_enabled: bool = True,
+        ):
+            self.name = name
+            self.value = value
+            self.min = param_min
+            self.max = param_max
+            self.is_enabled = is_enabled
+
+    def test_pressing_hold_flips_ahd_to_adsr(self):
+        mode = self._WritableModeParam("T1 Amp Mode", 0.0)
+        toggled, problem = toggle_amp_mode_for_encoder(
+            7, {7: "Amp Hold Time"}, [mode]
+        )
+        self.assertEqual((toggled, problem), (True, None))
+        self.assertEqual(mode.value, 1.0)
+
+    def test_pressing_sust_flips_adsr_to_ahd(self):
+        mode = self._WritableModeParam("T2 Amp Mode", 1.0)
+        toggled, problem = toggle_amp_mode_for_encoder(
+            7, {7: "Amp Sustain Level"}, [mode]
+        )
+        self.assertEqual((toggled, problem), (True, None))
+        self.assertEqual(mode.value, 0.0)
+
+    def test_works_on_any_encoder_position(self):
+        mode = self._WritableModeParam("T1 Amp Mode", 0.0)
+        toggled, problem = toggle_amp_mode_for_encoder(
+            8, {1: "Drive", 8: "Amp Hold Time"}, [mode]
+        )
+        self.assertEqual((toggled, problem), (True, None))
+        self.assertEqual(mode.value, 1.0)
+
+    def test_pressing_other_encoders_does_nothing(self):
+        mode = self._WritableModeParam("T1 Amp Mode", 0.0)
+        for enc, names in (
+            (1, {1: "Filter Frequency", 7: "Amp Hold Time"}),
+            (8, {7: "Amp Hold Time", 8: "Amp Release Time"}),
+            (7, {}),
+        ):
+            with self.subTest(enc=enc, names=names):
+                toggled, problem = toggle_amp_mode_for_encoder(enc, names, [mode])
+                self.assertEqual((toggled, problem), (False, None))
+                self.assertEqual(mode.value, 0.0)
+
+    def test_missing_or_disabled_mode_param_reports_problem(self):
+        toggled, problem = toggle_amp_mode_for_encoder(7, {7: "Amp Hold Time"}, [])
+        self.assertFalse(toggled)
+        self.assertIsNotNone(problem)
+
+        disabled = self._WritableModeParam("T1 Amp Mode", 0.0, is_enabled=False)
+        toggled, problem = toggle_amp_mode_for_encoder(
+            7, {7: "Amp Hold Time"}, [disabled]
+        )
+        self.assertFalse(toggled)
+        self.assertIn("disabled", problem or "")
+        self.assertEqual(disabled.value, 0.0)
+
+    def test_write_exception_is_caught_and_reported(self):
+        class _ReadOnlyModeParam:
+            name = "T1 Amp Mode"
+            min = 0.0
+            max = 1.0
+            is_enabled = True
+
+            @property
+            def value(self) -> float:
+                return 0.0
+
+            @value.setter
+            def value(self, _new: float) -> None:
+                raise RuntimeError("locked")
+
+        toggled, problem = toggle_amp_mode_for_encoder(
+            7, {7: "Amp Hold Time"}, [_ReadOnlyModeParam()]
+        )
+        self.assertFalse(toggled)
+        self.assertIn("locked", problem or "")
 
 
 if __name__ == "__main__":

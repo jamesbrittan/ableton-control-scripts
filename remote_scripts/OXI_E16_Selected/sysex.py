@@ -5,6 +5,7 @@ Wire format (all text bytes are printable 7-bit ASCII 0x20-0x7E):
 - ``02`` Value (Live -> E16): ``F0 <mfr> 02 <idx 0-15> <msb> <lsb> F7``
 - ``03`` Title (Live -> E16): ``F0 <mfr> 03 <ASCII 0-15 bytes> F7``
 - ``04`` Hello (E16 -> Live): ``F0 <mfr> 04 F7``
+- ``05`` Press (E16 -> Live): ``F0 <mfr> 05 <idx 0-15> F7``
 
 This module intentionally imports only the Python standard library and the
 pure ``labels`` module (never ``Live`` or ``ableton``) so it can be
@@ -26,20 +27,25 @@ CMD_LABEL = 0x01
 CMD_VALUE = 0x02
 CMD_TITLE = 0x03
 CMD_HELLO = 0x04
+CMD_PRESS = 0x05
 
 MIN_ENCODER_INDEX = 0
 MAX_ENCODER_INDEX = 15
 VALUE14_MIN = 0
 VALUE14_MAX = 16383
 _MIDI_DATA_MAX = 0x7F
-# Incoming E16 -> Live messages have no payload: F0 <mfr> <cmd> F7.
-_INCOMING_MESSAGE_LEN = 4
+# Incoming E16 -> Live message lengths:
+# - Hello: F0 <mfr> 04 F7 (4 bytes)
+# - Press: F0 <mfr> 05 <idx 0-15> F7 (5 bytes)
+_HELLO_MESSAGE_LEN = 4
+_PRESS_MESSAGE_LEN = 5
 
 
 class MessageKind(Enum):
     """Recognised incoming SysEx commands sent from the E16 to Live."""
 
     HELLO = CMD_HELLO
+    PRESS = CMD_PRESS
 
 
 @dataclass(frozen=True)
@@ -47,11 +53,7 @@ class Message:
     """A decoded incoming SysEx message from the E16."""
 
     kind: MessageKind
-
-
-_INCOMING_COMMANDS = {
-    CMD_HELLO: MessageKind.HELLO,
-}
+    encoder_index: int | None = None
 
 
 def _is_plain_int(value: object) -> bool:
@@ -169,14 +171,18 @@ def decode(
     raises ``ValueError``, matching the encoders.
     """
     _validate_manufacturer_id(manufacturer_id)
-    if not isinstance(midi_bytes, Sequence) or len(midi_bytes) != _INCOMING_MESSAGE_LEN:
+    if not isinstance(midi_bytes, Sequence) or len(midi_bytes) < _HELLO_MESSAGE_LEN:
         return None
     if midi_bytes[0] != SYSEX_START or midi_bytes[-1] != SYSEX_END:
         return None
     if midi_bytes[1] != manufacturer_id:
         return None
 
-    kind = _INCOMING_COMMANDS.get(midi_bytes[2])
-    if kind is None:
-        return None
-    return Message(kind=kind)
+    cmd = midi_bytes[2]
+    if cmd == CMD_HELLO and len(midi_bytes) == _HELLO_MESSAGE_LEN:
+        return Message(kind=MessageKind.HELLO)
+    if cmd == CMD_PRESS and len(midi_bytes) == _PRESS_MESSAGE_LEN:
+        idx0 = midi_bytes[3]
+        if _is_plain_int(idx0) and MIN_ENCODER_INDEX <= idx0 <= MAX_ENCODER_INDEX:
+            return Message(kind=MessageKind.PRESS, encoder_index=idx0)
+    return None
