@@ -13,6 +13,7 @@ This module imports only the Python standard library and ``mapping.py`` (never
 ``Live`` or ``ableton``), so it can be unit-tested outside Live.
 """
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,7 @@ EVENT_DEVICES = "devices"
 EVENT_CHAINS = "chains"
 EVENT_VISIBLE_MACRO_COUNT = "visible_macro_count"
 EVENT_NAME = "name"
+EVENT_VALUE = "value"
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,7 @@ def collect_watch_subscriptions(
     selected_track: Any,
     main_track: Any,
     overbridge_host: Any = None,
+    mode_parameters: Sequence[Any] = (),
 ) -> tuple[WatchSubscription, ...]:
     """Collect every dynamic listener needed for the current Selected and Main Tracks.
 
@@ -74,6 +77,8 @@ def collect_watch_subscriptions(
         overbridge_host: the Overbridge Host Track (or None). Its ``name`` and
             ``devices`` are watched so the E16 notices the plug-in being
             added, removed or the track renamed.
+        mode_parameters: the Voice Track's Overbridge mode parameters. Their
+            ``value`` is watched so changing a mode re-maps the encoders.
 
     Returns:
         An ordered tuple of :class:`WatchSubscription` entries. Missing or
@@ -106,5 +111,9 @@ def collect_watch_subscriptions(
     ):
         subscriptions.append(WatchSubscription(overbridge_host, EVENT_NAME))
         subscriptions.append(WatchSubscription(overbridge_host, EVENT_DEVICES))
+
+    for parameter in mode_parameters:
+        if is_valid_obj(parameter):
+            subscriptions.append(WatchSubscription(parameter, EVENT_VALUE))
 
     return tuple(subscriptions)

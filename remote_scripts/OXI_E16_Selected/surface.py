@@ -207,17 +207,23 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 read_items(self.song, "tracks"),
                 self._config.overbridge_host_track_name,
             )
-            voice_candidates, voice_problems = collect_voice_candidates(
+            voice = collect_voice_candidates(
                 selected_track,
                 overbridge_host,
                 self._config.overbridge_voice_track_prefix,
                 self._config.overbridge_voices_dict(),
+                self._config.overbridge_modes_dict(),
             )
-            for problem in voice_problems:
+            for problem in voice.problems:
                 self._log(problem)
 
             if self._watcher is not None:
-                self._watcher.rebuild(selected_track, main_track, overbridge_host)
+                self._watcher.rebuild(
+                    selected_track,
+                    main_track,
+                    overbridge_host,
+                    voice.mode_parameters,
+                )
 
             plan = build_encoder_plan(
                 sections=self._config.sections,
@@ -225,7 +231,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 main_track=main_track,
                 tag_prefix=self._config.tag_prefix,
                 return_tracks=return_tracks,
-                extra_selected_candidates=voice_candidates,
+                extra_selected_candidates=voice.candidates,
             )
             for warning in plan.warnings:
                 self._log(warning)

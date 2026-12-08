@@ -13,6 +13,7 @@ from OXI_E16_Selected.overbridge import (  # noqa: E402
     find_host_track,
     host_plugin_parameters,
     parameter_prefix,
+    read_mode_name,
     voice_name,
 )
 from OXI_E16_Selected.tags import Tag  # noqa: E402
@@ -26,11 +27,24 @@ class _StubParam:
         return f"_StubParam({self.name!r})"
 
 
+class _ModeParam(_StubParam):
+    """A quantised parameter such as 'T1 Amp Mode'."""
+
+    def __init__(self, name: str, value: float, items=("AHD", "ADSR")):
+        super().__init__(name)
+        self.value = value
+        self.value_items = items
+
+
 class _StubDevice:
-    def __init__(self, class_name: str, names: tuple[str, ...] = ()):
+    def __init__(self, class_name: str, names: tuple = ()):
         self.class_name = class_name
-        # Index 0 is always Device On on a Live device.
-        self.parameters = (_StubParam("Device On"), *(_StubParam(n) for n in names))
+        # Index 0 is always Device On on a Live device. A str becomes a plain
+        # parameter; anything else is used as given.
+        self.parameters = (
+            _StubParam("Device On"),
+            *(_StubParam(n) if isinstance(n, str) else n for n in names),
+        )
 
 
 class _StubTrack:
@@ -46,7 +60,7 @@ class _InvalidLiveObj:
         return other is None
 
 
-def _host(*names: str) -> _StubTrack:
+def _host(*names) -> _StubTrack:
     return _StubTrack("Overbridge", (_StubDevice("PluginDevice", names),))
 
 
@@ -105,7 +119,7 @@ class HostPluginParametersTests(unittest.TestCase):
 class CollectVoiceCandidatesTests(unittest.TestCase):
     def test_matches_voice_parameters_in_configured_order(self):
         host = _host("Kick Cutoff", "Snare Cutoff", "kick: Reso", "Kick-Drive")
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("ST Kick"), host, "ST ", {}
         )
         self.assertEqual(problems, [])
@@ -120,7 +134,7 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
 
     def test_voice_table_maps_to_another_prefix(self):
         host = _host("T1 Cutoff", "T10 Cutoff")
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("ST Kick"), host, "ST ", {"Kick": "T1"}
         )
         self.assertEqual(problems, [])
@@ -130,7 +144,7 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
         host = _host(
             "T1 Filter Frequency", "T10 Filter Frequency", "T2 Filter Frequency"
         )
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("ST T1"), host, "ST ", {}
         )
         self.assertEqual(problems, [])
@@ -141,7 +155,7 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
 
     def test_first_word_of_voice_name_is_a_fallback_prefix(self):
         host = _host("T1 Filter Frequency", "T10 Filter Frequency", "Kick Drive")
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("ST T1 Kick"), host, "ST ", {}
         )
         self.assertEqual(problems, [])
@@ -152,27 +166,27 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
 
     def test_whole_voice_name_wins_over_first_word(self):
         host = _host("T1 Cutoff", "T1 Kick Cutoff")
-        candidates, _ = collect_voice_candidates(
+        candidates, _, _ = collect_voice_candidates(
             _StubTrack("ST T1 Kick"), host, "ST ", {}
         )
         self.assertEqual([t.name for _, t in candidates], ["Cutoff"])
 
     def test_prefix_must_end_at_a_separator(self):
         host = _host("Kicker Cutoff", "Kick")
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("ST Kick"), host, "ST ", {}
         )
         self.assertEqual(candidates, [])
         self.assertEqual(len(problems), 1)
 
     def test_not_a_voice_track_does_nothing(self):
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("Bass"), _host("Bass Cutoff"), "ST ", {}
         )
         self.assertEqual((candidates, problems), ([], []))
 
     def test_missing_host_reports_a_problem(self):
-        candidates, problems = collect_voice_candidates(
+        candidates, problems, _ = collect_voice_candidates(
             _StubTrack("ST Kick"), None, "ST ", {}
         )
         self.assertEqual(candidates, [])
@@ -180,20 +194,92 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
 
     def test_no_match_lists_available_names(self):
         host = _host("A", "B")
-        _, problems = collect_voice_candidates(_StubTrack("ST Kick"), host, "ST ", {})
+        _, problems, _ = collect_voice_candidates(_StubTrack("ST Kick"), host, "ST ", {})
         self.assertIn("'A', 'B'", problems[0])
 
     def test_unconfigured_plugin_points_at_configure(self):
-        _, problems = collect_voice_candidates(
+        _, problems, _ = collect_voice_candidates(
             _StubTrack("ST Kick"), _host(), "ST ", {}
         )
         self.assertIn("Configure", problems[0])
 
     def test_long_name_list_is_truncated(self):
         host = _host(*(f"P{i}" for i in range(30)))
-        _, problems = collect_voice_candidates(_StubTrack("ST Kick"), host, "ST ", {})
+        _, problems, _ = collect_voice_candidates(_StubTrack("ST Kick"), host, "ST ", {})
         self.assertIn("...", problems[0])
         self.assertNotIn("P29", problems[0])
+
+
+_RULES = {"Amp Mode": {"AHD": (), "ADSR": ("Amp Hold Time",)}}
+
+
+def _amp_host(mode: _ModeParam) -> _StubTrack:
+    return _host(
+        "T1 Amp Attack Time",
+        "T1 Amp Decay Time",
+        "T1 Amp Hold Time",
+        mode,
+        "T2 Amp Hold Time",
+    )
+
+
+class ModeRuleTests(unittest.TestCase):
+    def _labels(self, mode, rules=_RULES):
+        result = collect_voice_candidates(
+            _StubTrack("ST T1"), _amp_host(mode), "ST ", {}, rules
+        )
+        return result, [tag.name for _, tag in result.candidates]
+
+    def test_ahd_mode_shows_hold_and_never_maps_the_mode_parameter(self):
+        mode = _ModeParam("T1 Amp Mode", 0)
+        result, labels = self._labels(mode)
+        self.assertEqual(labels, ["Amp Attack Time", "Amp Decay Time", "Amp Hold Time"])
+        self.assertEqual(result.mode_parameters, [mode])
+        self.assertEqual(result.problems, [])
+
+    def test_adsr_mode_hides_hold(self):
+        _, labels = self._labels(_ModeParam("T1 Amp Mode", 1))
+        self.assertEqual(labels, ["Amp Attack Time", "Amp Decay Time"])
+
+    def test_names_and_modes_ignore_case(self):
+        rules = {"amp mode": {"adsr": ("amp hold time",)}}
+        _, labels = self._labels(_ModeParam("T1 Amp Mode", 1), rules)
+        self.assertNotIn("Amp Hold Time", labels)
+
+    def test_unknown_mode_name_hides_nothing(self):
+        _, labels = self._labels(_ModeParam("T1 Amp Mode", 1, ("A", "B")))
+        self.assertIn("Amp Hold Time", labels)
+
+    def test_unreadable_mode_shows_everything_and_reports(self):
+        mode = _ModeParam("T1 Amp Mode", 5)  # index outside value_items
+        result, labels = self._labels(mode)
+        self.assertIn("Amp Hold Time", labels)
+        self.assertEqual(len(result.problems), 1)
+
+    def test_no_rules_leaves_mode_parameter_mapped(self):
+        _, labels = self._labels(_ModeParam("T1 Amp Mode", 1), {})
+        self.assertIn("Amp Mode", labels)
+
+    def test_other_voices_mode_is_not_used(self):
+        result = collect_voice_candidates(
+            _StubTrack("ST T2"), _amp_host(_ModeParam("T1 Amp Mode", 1)), "ST ", {}, _RULES
+        )
+        self.assertEqual([t.name for _, t in result.candidates], ["Amp Hold Time"])
+        self.assertEqual(result.mode_parameters, [])
+
+
+class ReadModeNameTests(unittest.TestCase):
+    def test_uses_value_items(self):
+        self.assertEqual(read_mode_name(_ModeParam("m", 1.0)), "ADSR")
+
+    def test_falls_back_to_str_for_value(self):
+        param = _ModeParam("m", 1, items=())
+        param.str_for_value = lambda value: "ADSR" if value == 1 else "AHD"
+        self.assertEqual(read_mode_name(param), "ADSR")
+
+    def test_none_when_unreadable(self):
+        self.assertIsNone(read_mode_name(_StubParam("m")))
+        self.assertIsNone(read_mode_name(_ModeParam("m", 3)))
 
 
 if __name__ == "__main__":

@@ -62,6 +62,17 @@ OVERBRIDGE_VOICE_TRACK_PREFIX = "ST "
 # Optional: map a voice name to a different parameter-name prefix, for example
 # {"Kick": "T1"} if the plug-in names that voice's parameters "T1 ...".
 OVERBRIDGE_VOICES: dict[str, str] = {}
+# Mode-aware parameters. Overbridge keeps every parameter exposed whatever mode
+# a voice is in, so this says which to hide. Each key is a mode parameter (the
+# part of its name after the voice prefix, so "Amp Mode" for "T1 Amp Mode"). It
+# is never mapped itself. Under it, each mode setting lists the parameters (also
+# without the prefix) to hide while the voice is in that mode.
+OVERBRIDGE_MODES: dict[str, dict[str, tuple[str, ...]]] = {
+    "Amp Mode": {
+        "AHD": (),
+        "ADSR": ("Amp Hold Time",),
+    },
+}
 
 # Leave False with lua/e16_live.e16script (Live's native CC feedback moves the
 # E16 LED rings). Set True only if a custom Lua script reads 14-bit SysEx values.
@@ -96,6 +107,9 @@ class E16Config:
     overbridge_host_track_name: str = "Overbridge"
     overbridge_voice_track_prefix: str = "ST "
     overbridge_voices: tuple[tuple[str, str], ...] = ()
+    overbridge_modes: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
+        ("Amp Mode", (("AHD", ()), ("ADSR", ("Amp Hold Time",)))),
+    )
     send_sysex_values: bool = False
     sysex_manufacturer_id: int = 0x7D
 
@@ -111,6 +125,12 @@ class E16Config:
     def overbridge_voices_dict(self) -> dict[str, str]:
         """Return the Overbridge voice-prefix table as a plain dictionary."""
         return dict(self.overbridge_voices)
+
+    def overbridge_modes_dict(self) -> dict[str, dict[str, tuple[str, ...]]]:
+        """Return the Overbridge mode rules as plain nested dictionaries."""
+        return {
+            mode_parameter: dict(modes) for mode_parameter, modes in self.overbridge_modes
+        }
 
 
 DEFAULT_CONFIG = E16Config()
@@ -196,6 +216,46 @@ def _validate_sections(raw_sections: Any) -> str | None:
                 return f"Encoder {encoder} appears in more than one section"
             seen_encoders.add(encoder)
     return None
+
+
+def _validate_modes(raw_modes: Any, errors: list[str]) -> tuple[Any, ...] | None:
+    """Return the cleaned ``OVERBRIDGE_MODES`` rules, or ``None`` to use the default.
+
+    A whole-setting mistake falls back to the factory rules; a bad entry is
+    dropped on its own, with a message for each.
+    """
+    if not isinstance(raw_modes, Mapping):
+        errors.append(
+            "OVERBRIDGE_MODES must be a dictionary of dictionaries; "
+            "using the factory default"
+        )
+        return None
+    cleaned = []
+    for mode_parameter, modes in raw_modes.items():
+        entry_ok = (
+            isinstance(mode_parameter, str)
+            and mode_parameter.strip() != ""
+            and isinstance(modes, Mapping)
+        )
+        rules = []
+        if entry_ok:
+            for mode, names in modes.items():
+                if (
+                    isinstance(mode, str)
+                    and _is_sequence(names)
+                    and all(isinstance(name, str) for name in names)
+                ):
+                    rules.append((mode, tuple(names)))
+                else:
+                    entry_ok = False
+        if entry_ok:
+            cleaned.append((mode_parameter, tuple(rules)))
+        else:
+            errors.append(
+                f"OVERBRIDGE_MODES entry {_show(mode_parameter)} must map mode "
+                "names to lists of parameter names; ignoring it"
+            )
+    return tuple(cleaned)
 
 
 def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
@@ -309,6 +369,12 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
                     "non-empty text to text; ignoring it"
                 )
 
+    overbridge_modes = _validate_modes(
+        raw.get("OVERBRIDGE_MODES", defaults.overbridge_modes_dict()), errors
+    )
+    if overbridge_modes is None:
+        overbridge_modes = defaults.overbridge_modes
+
     return (
         E16Config(
             midi_channel=midi_channel,
@@ -319,6 +385,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             overbridge_host_track_name=overbridge_host_track_name,
             overbridge_voice_track_prefix=overbridge_voice_track_prefix,
             overbridge_voices=tuple(overbridge_voices),
+            overbridge_modes=overbridge_modes,
             send_sysex_values=send_sysex_values,
             sysex_manufacturer_id=sysex_manufacturer_id,
         ),

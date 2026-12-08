@@ -19,6 +19,7 @@ from OXI_E16_Selected.watch_targets import (  # noqa: E402
     EVENT_CHAINS,
     EVENT_DEVICES,
     EVENT_NAME,
+    EVENT_VALUE,
     EVENT_VISIBLE_MACRO_COUNT,
     WatchSubscription,
     collect_watch_subscriptions,
@@ -139,6 +140,14 @@ class CollectWatchSubscriptionsTests(unittest.TestCase):
                 WatchSubscription(host, EVENT_DEVICES),
             ),
         )
+
+    def test_mode_parameter_values_are_watched(self):
+        selected = _StubTrack("ST T1", track_id=1)
+        mode = _StubParam("T1 Amp Mode")
+
+        subs = collect_watch_subscriptions(selected, None, None, [mode])
+
+        self.assertEqual(subs[-1], WatchSubscription(mode, EVENT_VALUE))
 
     def test_overbridge_host_not_watched_twice_when_already_selected(self):
         host = _StubTrack("Overbridge", track_id=3)

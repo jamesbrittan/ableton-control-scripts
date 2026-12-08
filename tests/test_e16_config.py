@@ -108,6 +108,31 @@ class E16ConfigValidationTests(unittest.TestCase):
             cfg.overbridge_voices_dict(), {"Kick": "T1", "Snare": "T2"}
         )
 
+    def test_overbridge_modes_default_and_custom(self):
+        self.assertEqual(
+            DEFAULT_CONFIG.overbridge_modes_dict(),
+            {"Amp Mode": {"AHD": (), "ADSR": ("Amp Hold Time",)}},
+        )
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_MODES": {"Amp Mode": {"ADSR": ["Amp Hold Time"]}}}
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            cfg.overbridge_modes_dict(), {"Amp Mode": {"ADSR": ("Amp Hold Time",)}}
+        )
+        cfg, errors = validate_config({"OVERBRIDGE_MODES": {}})
+        self.assertEqual((cfg.overbridge_modes_dict(), errors), ({}, []))
+
+    def test_bad_overbridge_modes_fall_back_or_drop_the_entry(self):
+        cfg, errors = validate_config({"OVERBRIDGE_MODES": ["nope"]})
+        self.assertEqual(cfg, DEFAULT_CONFIG)
+        self.assertTrue(errors)
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_MODES": {"Good": {"A": ["x"]}, "Bad": {"A": "x"}, "": {}}}
+        )
+        self.assertEqual(cfg.overbridge_modes_dict(), {"Good": {"A": ("x",)}})
+        self.assertEqual(len(errors), 2)
+
     def test_overbridge_defaults(self):
         self.assertEqual(DEFAULT_CONFIG.overbridge_host_track_name, "Overbridge")
         self.assertEqual(DEFAULT_CONFIG.overbridge_voice_track_prefix, "ST ")

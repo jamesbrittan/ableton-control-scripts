@@ -16,7 +16,7 @@ This module imports only the Python standard library and local pure modules
 """
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from .mapping import is_valid_obj, read_attr, read_items
 from .tags import Tag
@@ -28,6 +28,10 @@ PLUGIN_CLASS_NAMES = frozenset(("PluginDevice", "AuPluginDevice"))
 # ("T1 Filter", "T1: Filter", "T1-Filter"). A letter or digit does not count,
 # so the prefix "T1" never matches a parameter called "T10 Filter".
 _SEPARATORS = " :-_."
+
+# Rules that hide parameters which don't apply in the voice's current mode:
+# mode parameter label -> mode name -> labels to hide. Matching ignores case.
+ModeRules = Mapping[str, Mapping[str, Sequence[str]]]
 
 # How many parameter names to list in a "nothing matched" log message.
 _MAX_LISTED_NAMES = 12
@@ -102,12 +106,87 @@ def _strip_prefix(name: str, prefix: str) -> str | None:
     return remainder or None
 
 
+class VoiceMapping(NamedTuple):
+    """What ``collect_voice_candidates`` found for the Selected Track.
+
+    Attributes:
+        candidates: ``(parameter, Tag)`` pairs to map, in configured order.
+        problems: messages for the log.
+        mode_parameters: the voice's mode parameters (such as ``T1 Amp Mode``).
+            They are never mapped, but the watcher listens to their value so
+            the encoders re-map when the mode changes.
+    """
+
+    candidates: list[tuple[Any, Tag]]
+    problems: list[str]
+    mode_parameters: list[Any]
+
+
+def read_mode_name(parameter: Any) -> str | None:
+    """Return the current setting of a quantised parameter as text, or ``None``.
+
+    Live lists a quantised parameter's settings in ``value_items`` (for
+    example ``("AHD", "ADSR")``) and ``value`` is the index of the current
+    one. ``str_for_value`` is the fallback.
+    """
+    value = read_attr(parameter, "value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    items = read_items(parameter, "value_items")
+    index = int(round(value))
+    if 0 <= index < len(items) and isinstance(items[index], str):
+        return items[index]
+    str_for_value = read_attr(parameter, "str_for_value")
+    if callable(str_for_value):
+        try:
+            text = str_for_value(value)
+        except Exception:
+            return None
+        return text if isinstance(text, str) else None
+    return None
+
+
+def _apply_mode_rules(
+    labelled: list[tuple[Any, str]], mode_rules: ModeRules, track_name: str
+) -> tuple[list[tuple[Any, str]], list[Any], list[str]]:
+    """Remove mode parameters and the parameters hidden by their current mode.
+
+    Returns ``(kept, mode_parameters, problems)``.
+    """
+    problems: list[str] = []
+    mode_parameters: list[Any] = []
+    hidden: set[str] = set()
+    mode_labels = {label.casefold(): rules for label, rules in mode_rules.items()}
+
+    kept: list[tuple[Any, str]] = []
+    for parameter, label in labelled:
+        rules = mode_labels.get(label.casefold())
+        if rules is None:
+            kept.append((parameter, label))
+            continue
+        mode_parameters.append(parameter)
+        mode = read_mode_name(parameter)
+        if mode is None:
+            problems.append(
+                f"Could not read the setting of '{label}' for Voice Track "
+                f"'{track_name}'; showing every parameter"
+            )
+            continue
+        for rule_mode, names in rules.items():
+            if rule_mode.casefold() == mode.casefold():
+                hidden.update(name.casefold() for name in names)
+
+    kept = [(p, label) for p, label in kept if label.casefold() not in hidden]
+    return kept, mode_parameters, problems
+
+
 def collect_voice_candidates(
     selected_track: Any,
     host_track: Any | None,
     voice_prefix: str,
     voices: Mapping[str, str],
-) -> tuple[list[tuple[Any, Tag]], list[str]]:
+    mode_rules: ModeRules | None = None,
+) -> VoiceMapping:
     """Collect the Selected Track's Overbridge parameters as unnumbered Tags.
 
     Args:
@@ -115,22 +194,29 @@ def collect_voice_candidates(
         host_track: The Overbridge Host Track, or ``None`` when there isn't one.
         voice_prefix: Track-name prefix that marks a Voice Track.
         voices: The ``OVERBRIDGE_VOICES`` table (voice name -> parameter prefix).
+        mode_rules: The ``OVERBRIDGE_MODES`` table, used to hide parameters
+            that don't apply in a voice's current mode (for example Amp Hold
+            Time in ADSR mode).
 
     Returns:
-        ``(candidates, problems)``. ``candidates`` holds ``(parameter, Tag)``
-        pairs in the plug-in's configured order, each Tag named by the
-        parameter name minus the voice prefix. ``problems`` holds messages for
-        the log; both are empty when the Selected Track isn't a Voice Track.
+        A :class:`VoiceMapping`. Its candidates are in the plug-in's configured
+        order, each Tag named by the parameter name minus the voice prefix.
+        Everything is empty when the Selected Track isn't a Voice Track.
     """
     voice = voice_name(selected_track, voice_prefix)
     if voice is None:
-        return [], []
+        return VoiceMapping([], [], [])
 
     track_name = read_attr(selected_track, "name", "")
     if not is_valid_obj(host_track):
-        return [], [
-            f"Voice Track '{track_name}' selected but no Overbridge Host Track was found"
-        ]
+        return VoiceMapping(
+            [],
+            [
+                f"Voice Track '{track_name}' selected but no Overbridge Host Track "
+                "was found"
+            ],
+            [],
+        )
 
     prefix = parameter_prefix(voice, voices)
     # The first word of the voice name is a second chance, so "ST T1 Kick"
@@ -150,13 +236,20 @@ def collect_voice_candidates(
     available = [name for _, name in parameters]
 
     for candidate_prefix in prefixes:
-        candidates: list[tuple[Any, Tag]] = []
+        labelled: list[tuple[Any, str]] = []
         for parameter, name in parameters:
             label = _strip_prefix(name, candidate_prefix)
             if label is not None:
-                candidates.append((parameter, Tag(number=None, name=label)))
-        if candidates:
-            return candidates, []
+                labelled.append((parameter, label))
+        if labelled:
+            kept, mode_parameters, problems = _apply_mode_rules(
+                labelled, mode_rules or {}, track_name
+            )
+            return VoiceMapping(
+                [(p, Tag(number=None, name=label)) for p, label in kept],
+                problems,
+                mode_parameters,
+            )
 
     listed = ", ".join(repr(name) for name in available[:_MAX_LISTED_NAMES])
     if len(available) > _MAX_LISTED_NAMES:
@@ -167,7 +260,11 @@ def collect_voice_candidates(
         else "the host has no configured plug-in parameters (use the plug-in's "
         "Configure button)"
     )
-    return [], [
-        f"No Overbridge parameters start with '{prefix}' for Voice Track "
-        f"'{track_name}'; {detail}"
-    ]
+    return VoiceMapping(
+        [],
+        [
+            f"No Overbridge parameters start with '{prefix}' for Voice Track "
+            f"'{track_name}'; {detail}"
+        ],
+        [],
+    )

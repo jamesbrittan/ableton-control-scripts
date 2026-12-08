@@ -188,6 +188,7 @@ When the Overbridge plug-in is hosted on one track and each Syntakt voice has it
 3. On the Overbridge plug-in, press **Configure** (the wrench) and click the parameters you want. Live only exposes configured parameters, and they appear in the order you add them. Live stores this list in the Live Set, not in a plug-in preset (Overbridge's own presets don't carry it), so save the Set, or keep a template Set with the configured Overbridge track (Live's *Save Live Set As Template*). Live has no way for a script to configure the list.
 4. A parameter belongs to a voice when its name starts with the voice name followed by a space, colon, dash, underscore or dot (`T1 Cutoff`, `T1: Reso`). Overbridge names parameters by its own track number (`T1 Filter Frequency`), which is why the track name carries the number. To use other track names instead, map each voice to its prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}` for a track called `ST Kick`. The Labels come out as `FlFr`, `FlRs`, `AmAT` and so on; use `SHORT_NAMES` (for example `"Filter Frequency": "Freq"`) for friendlier ones.
 5. Select `ST T1`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
+6. **Amp envelope mode (AHD or ADSR):** expose `T1 Amp Mode` as well. Overbridge keeps the parameters of both modes exposed, so the script reads the mode and hides the ones that don't apply (by default `Amp Hold Time` in ADSR mode), re-mapping the encoders when you change the mode. `Amp Mode` itself is never put on an encoder. Edit `OVERBRIDGE_MODES` to change what each mode hides. If the script can't read the mode, it shows every parameter and logs why.
 
 If nothing matches, `Log.txt` lists the parameter names Live can see. Reselect the track after changing the Configure list, because Live gives no notification for it.
 
@@ -242,6 +243,7 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | `OVERBRIDGE_HOST_TRACK_NAME` | `"Overbridge"` | Name of the Overbridge Host Track (case-insensitive) |
 | `OVERBRIDGE_VOICE_TRACK_PREFIX` | `"ST "` | Track-name prefix marking a Voice Track (the space matters) |
 | `OVERBRIDGE_VOICES` | `{}` | Optional map from a voice name to the prefix its Overbridge parameters use |
+| `OVERBRIDGE_MODES` | `Amp Mode`: ADSR hides `Amp Hold Time` | Mode parameter (name without the voice prefix) → mode setting → parameters hidden in that mode |
 | `SEND_SYSEX_VALUES` | `False` | Keep `False` with `lua/e16_live.e16script`; set `True` only if a custom Lua script reads 14-bit SysEx values |
 | `SYSEX_MANUFACTURER_ID` | `0x7D` | 7-bit SysEx manufacturer ID (`0x00–0x7F`) shared with the E16 Lua script |
 
