@@ -70,6 +70,12 @@ class FindHostTrackTests(unittest.TestCase):
         tracks = [_StubTrack("Drums"), host]
         self.assertIs(find_host_track(tracks, "Overbridge"), host)
 
+    def test_ignores_live_hash_or_track_number_prefix(self):
+        for label in ("# Overbridge", "#Overbridge", "4 Overbridge", "12-Overbridge"):
+            with self.subTest(label=label):
+                host = _StubTrack(label)
+                self.assertIs(find_host_track([host], "Overbridge"), host)
+
     def test_returns_none_when_missing_or_invalid(self):
         self.assertIsNone(find_host_track([_StubTrack("Drums")], "Overbridge"))
         self.assertIsNone(find_host_track([_InvalidLiveObj()], "Overbridge"))
@@ -81,8 +87,33 @@ class VoiceNameTests(unittest.TestCase):
         self.assertEqual(voice_name(_StubTrack("ST Kick"), "ST "), "Kick")
         self.assertEqual(voice_name(_StubTrack("ST  Snare "), "ST "), "Snare")
 
+    def test_ignores_live_hash_or_track_number_prefix(self):
+        for label in (
+            "# ST T1 Kick",
+            "#ST T1 Kick",
+            "#-ST T1 Kick",
+            "4 ST T1 Kick",
+            "12-ST T1 Kick",
+            "4. ST T1 Kick",
+        ):
+            with self.subTest(label=label):
+                self.assertEqual(voice_name(_StubTrack(label), "ST "), "T1 Kick")
+
+    def test_custom_hash_prefix_still_matches_literally(self):
+        self.assertEqual(voice_name(_StubTrack("# Kick"), "# "), "Kick")
+
     def test_other_tracks_are_not_voices(self):
-        for name in ("STR Lead", "st Kick", "Kick", "ST ", "ST   ", ""):
+        for name in (
+            "STR Lead",
+            "st Kick",
+            "Kick",
+            "ST ",
+            "ST   ",
+            "# ST ",
+            "4 STR Lead",
+            "4 ",
+            "",
+        ):
             self.assertIsNone(voice_name(_StubTrack(name), "ST "), name)
 
     def test_invalid_track_or_empty_prefix(self):

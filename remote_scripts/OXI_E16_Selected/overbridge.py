@@ -15,6 +15,7 @@ This module imports only the Python standard library and local pure modules
 (never ``Live`` or ``ableton``) so it can be unit-tested with stub objects.
 """
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
@@ -33,18 +34,35 @@ _SEPARATORS = " :-_."
 # mode parameter label -> mode name -> labels to hide. Matching ignores case.
 ModeRules = Mapping[str, Mapping[str, Sequence[str]]]
 
+# Optional leading Ableton Live track-number prefix: typing ``#`` at the start
+# of a track name makes Live show the track number in the UI (for example
+# ``# ST T1 Kick`` or ``4 ST T1 Kick``). Using ``[0-9]`` rather than ``\d``
+# keeps matching to ASCII digits.
+_TRACK_NUMBER_PREFIX_RE = re.compile(r"^(?:#|[0-9]+)[ \t._-]*")
+
 # How many parameter names to list in a "nothing matched" log message.
 _MAX_LISTED_NAMES = 12
 
 
+def _strip_track_number_prefix(name: str) -> str:
+    """Remove a leading ``#`` or Live track number (and any separator) from ``name``."""
+    return _TRACK_NUMBER_PREFIX_RE.sub("", name.lstrip(), count=1)
+
+
 def find_host_track(tracks: Sequence[Any], host_name: str) -> Any | None:
-    """Return the first track named ``host_name`` (ignoring case), or ``None``."""
+    """Return the first track named ``host_name`` (ignoring case and ``#``/number prefix), or ``None``."""
     wanted = host_name.strip().casefold()
     for track in tracks:
         if not is_valid_obj(track):
             continue
         name = read_attr(track, "name", "")
-        if isinstance(name, str) and name.strip().casefold() == wanted:
+        if not isinstance(name, str):
+            continue
+        stripped = name.strip()
+        if (
+            stripped.casefold() == wanted
+            or _strip_track_number_prefix(stripped).casefold() == wanted
+        ):
             return track
     return None
 
@@ -53,14 +71,19 @@ def voice_name(track: Any, voice_prefix: str) -> str | None:
     """Return the voice name of a Voice Track, or ``None`` for any other track.
 
     A Voice Track's name starts with ``voice_prefix`` (for example ``"ST "``,
-    including the space) and has something after it: ``"ST Kick"`` is voice
-    ``"Kick"``.
+    including the space), optionally preceded by Live's ``#`` track-number
+    prefix, and has something after it: ``"ST T1 Kick"``, ``"# ST T1 Kick"``
+    and ``"4 ST T1 Kick"`` all yield ``"T1 Kick"``.
     """
     if not is_valid_obj(track) or not voice_prefix:
         return None
     name = read_attr(track, "name", "")
-    if not isinstance(name, str) or not name.startswith(voice_prefix):
+    if not isinstance(name, str):
         return None
+    if not name.startswith(voice_prefix):
+        name = _strip_track_number_prefix(name)
+        if not name.startswith(voice_prefix):
+            return None
     voice = name[len(voice_prefix) :].strip()
     return voice or None
 
