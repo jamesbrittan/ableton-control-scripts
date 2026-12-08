@@ -133,21 +133,30 @@ def collect_voice_candidates(
         ]
 
     prefix = parameter_prefix(voice, voices)
-    candidates: list[tuple[Any, Tag]] = []
-    available: list[str] = []
+    # The first word of the voice name is a second chance, so "ST T1 Kick"
+    # finds "T1 Filter Frequency" without needing an OVERBRIDGE_VOICES entry.
+    prefixes = [prefix]
+    first_word = voice.split()[0]
+    if first_word != voice and prefix == voice:
+        prefixes.append(first_word)
+
+    parameters: list[tuple[Any, str]] = []
     for parameter in host_plugin_parameters(host_track):
         if not is_valid_obj(parameter):
             continue
         name = read_attr(parameter, "name", "")
-        if not isinstance(name, str):
-            continue
-        available.append(name)
-        label = _strip_prefix(name, prefix)
-        if label is not None:
-            candidates.append((parameter, Tag(number=None, name=label)))
+        if isinstance(name, str):
+            parameters.append((parameter, name))
+    available = [name for _, name in parameters]
 
-    if candidates:
-        return candidates, []
+    for candidate_prefix in prefixes:
+        candidates: list[tuple[Any, Tag]] = []
+        for parameter, name in parameters:
+            label = _strip_prefix(name, candidate_prefix)
+            if label is not None:
+                candidates.append((parameter, Tag(number=None, name=label)))
+        if candidates:
+            return candidates, []
 
     listed = ", ".join(repr(name) for name in available[:_MAX_LISTED_NAMES])
     if len(available) > _MAX_LISTED_NAMES:

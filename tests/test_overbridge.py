@@ -126,6 +126,24 @@ class CollectVoiceCandidatesTests(unittest.TestCase):
         self.assertEqual(problems, [])
         self.assertEqual([p.name for p, _ in candidates], ["T1 Cutoff"])
 
+    def test_first_word_of_voice_name_is_a_fallback_prefix(self):
+        host = _host("T1 Filter Frequency", "T10 Filter Frequency", "Kick Drive")
+        candidates, problems = collect_voice_candidates(
+            _StubTrack("ST T1 Kick"), host, "ST ", {}
+        )
+        self.assertEqual(problems, [])
+        self.assertEqual(
+            [(p.name, t.name) for p, t in candidates],
+            [("T1 Filter Frequency", "Filter Frequency")],
+        )
+
+    def test_whole_voice_name_wins_over_first_word(self):
+        host = _host("T1 Cutoff", "T1 Kick Cutoff")
+        candidates, _ = collect_voice_candidates(
+            _StubTrack("ST T1 Kick"), host, "ST ", {}
+        )
+        self.assertEqual([t.name for _, t in candidates], ["Cutoff"])
+
     def test_prefix_must_end_at_a_separator(self):
         host = _host("Kicker Cutoff", "Kick")
         candidates, problems = collect_voice_candidates(
