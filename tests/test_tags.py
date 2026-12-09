@@ -121,6 +121,44 @@ class AssignSectionsTests(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn("encoder 5", warnings[0])
 
+    def test_extra_candidates_fill_only_encoders_left_free_by_tags(self):
+        selected = [
+            ("pinned", parse_tag("!2 Pinned", "!")),
+            ("tagged", parse_tag("!Tagged", "!")),
+        ]
+        extras = [(f"x{i}", Tag(number=None, name=f"Extra {i}")) for i in range(1, 4)]
+
+        assignments, warnings = assign_sections(
+            DEFAULT_SECTIONS,
+            selected,
+            [],
+            selected_is_main=False,
+            selected_extra_candidates=extras,
+        )
+
+        self.assertEqual(
+            assignments,
+            {1: "tagged", 2: "pinned", 3: "x1", 4: "x2", 5: "x3"},
+        )
+        self.assertEqual(warnings, [])
+
+    def test_extra_candidate_overflow_warning_does_not_look_like_a_tag(self):
+        extras = [(f"x{i}", Tag(number=None, name=f"Extra {i}")) for i in range(1, 10)]
+
+        assignments, warnings = assign_sections(
+            DEFAULT_SECTIONS,
+            [],
+            [],
+            selected_is_main=False,
+            selected_extra_candidates=extras,
+        )
+
+        self.assertEqual(len(assignments), 8)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("Extra 9", warnings[0])
+        self.assertNotIn("!", warnings[0])
+        self.assertNotIn("tag", warnings[0].lower())
+
     def test_overflow_produces_warning(self):
         # 5 Main Track unnumbered tags for a 4-encoder main_tagged section (9-12)
         main = [(f"m{i}", parse_tag(f"!M{i}", "!")) for i in range(1, 6)]

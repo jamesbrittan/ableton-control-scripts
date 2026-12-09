@@ -19,6 +19,7 @@ from OXI_E16_Selected.watch_targets import (  # noqa: E402
     EVENT_CHAINS,
     EVENT_DEVICES,
     EVENT_NAME,
+    EVENT_VALUE,
     EVENT_VISIBLE_MACRO_COUNT,
     WatchSubscription,
     collect_watch_subscriptions,
@@ -124,6 +125,37 @@ class CollectWatchSubscriptionsTests(unittest.TestCase):
                 WatchSubscription(main, EVENT_DEVICES),
             ),
         )
+
+    def test_overbridge_host_name_and_devices_are_watched(self):
+        selected = _StubTrack("ST Kick", track_id=1)
+        main = _StubTrack("Main", track_id=2)
+        host = _StubTrack("Overbridge", track_id=3)
+
+        subs = collect_watch_subscriptions(selected, main, host)
+
+        self.assertEqual(
+            subs[-2:],
+            (
+                WatchSubscription(host, EVENT_NAME),
+                WatchSubscription(host, EVENT_DEVICES),
+            ),
+        )
+
+    def test_mode_parameter_values_are_watched(self):
+        selected = _StubTrack("ST T1", track_id=1)
+        mode = _StubParam("T1 Amp Mode")
+
+        subs = collect_watch_subscriptions(selected, None, None, [mode])
+
+        self.assertEqual(subs[-1], WatchSubscription(mode, EVENT_VALUE))
+
+    def test_overbridge_host_not_watched_twice_when_already_selected(self):
+        host = _StubTrack("Overbridge", track_id=3)
+        main = _StubTrack("Main", track_id=2)
+
+        subs = collect_watch_subscriptions(host, main, _StubTrack("x", track_id=3))
+
+        self.assertEqual(len(subs), 3)  # selected name + devices, main devices
 
     def test_walks_racks_nested_chains_and_visible_macros_on_both_tracks(self):
         m_outer_tagged = _StubParam("!1 Cutoff")

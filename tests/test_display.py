@@ -16,6 +16,7 @@ from OXI_E16_Selected.display import (  # noqa: E402
     scale_parameter_value14,
 )
 from OXI_E16_Selected.mapping import MappingPlan, build_encoder_plan  # noqa: E402
+from OXI_E16_Selected.tags import Tag  # noqa: E402
 from OXI_E16_Selected.sysex import (  # noqa: E402
     CMD_HELLO,
     CMD_LABEL,
@@ -152,6 +153,53 @@ class BuildLabelsTests(unittest.TestCase):
         self.assertEqual(labels[14], "BDly")
         self.assertEqual(labels[15], "")
         self.assertEqual(labels[16], "")
+
+
+class OverbridgeShortNamesTests(unittest.TestCase):
+    def _plan(self):
+        # A Rack macro and an Overbridge parameter share the name "Filter
+        # Frequency"; only the Overbridge one may use the Overbridge table.
+        rack_param = _StubParam("!Filter Frequency")
+        track = _StubTrack(
+            "ST T1",
+            devices=(
+                _StubDevice("Rack", macros=(rack_param,), visible_macro_count=1),
+            ),
+        )
+        extras = [
+            (_StubParam("T1 Filter Frequency"), Tag(None, "Filter Frequency")),
+            (_StubParam("T1 Amp Hold Time"), Tag(None, "Amp Hold Time")),
+        ]
+        return build_encoder_plan(
+            DEFAULT_CONFIG.sections,
+            track,
+            _StubTrack("Main"),
+            "!",
+            extra_selected_candidates=extras,
+        )
+
+    def test_overbridge_table_labels_only_overbridge_encoders(self):
+        labels = build_labels(
+            self._plan(),
+            short_names={},
+            overbridge_short_names=DEFAULT_CONFIG.overbridge_short_names_dict(),
+        )
+
+        self.assertEqual(labels[2], "Freq")
+        self.assertEqual(labels[3], "Hold")
+        # The Rack macro keeps its automatic abbreviation.
+        self.assertEqual(labels[1], "FlFr")
+
+    def test_user_short_names_win_over_the_overbridge_table(self):
+        labels = build_labels(
+            self._plan(),
+            short_names={"filter frequency": "Cut"},
+            overbridge_short_names=DEFAULT_CONFIG.overbridge_short_names_dict(),
+        )
+
+        self.assertEqual(labels[1], "Cut")
+        self.assertEqual(labels[2], "Cut2")
+        self.assertEqual(labels[3], "Hold")
 
 
 class ScaleParameterValue14Tests(unittest.TestCase):

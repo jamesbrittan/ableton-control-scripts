@@ -82,12 +82,18 @@ def _assign_track_candidates(
     tag_prefix: str,
     assignments: dict[int, Hashable],
     warnings: list[str],
+    extra_candidates: Iterable[tuple[Hashable, Tag]] = (),
 ) -> None:
     """Place one track's candidates into its allowed Encoder Section(s).
 
     Numbered tags are placed first in walk order so a later numbered tag can
     never be displaced by an earlier unnumbered tag. Unnumbered tags then
     fill the lowest remaining free encoders in walk order.
+
+    ``extra_candidates`` are parameters that don't come from tags (such as an
+    Overbridge voice's parameters). They fill whatever encoders are still free
+    after every tag, and are never pinned. Running out of encoders is normal
+    for them, so their warning doesn't mention a tag prefix.
     """
     allowed_set = set(allowed_encoders)
     unnumbered: list[tuple[Hashable, Tag]] = []
@@ -129,6 +135,17 @@ def _assign_track_candidates(
 
         assignments[encoder] = key
 
+    for key, tag in extra_candidates:
+        encoder = next(free_encoders, None)
+        if encoder is None:
+            warnings.append(
+                f"{track_description} parameter '{tag.name}' has no free encoder "
+                "left in its Encoder Section"
+            )
+            continue
+
+        assignments[encoder] = key
+
 
 def assign_sections(
     sections: Sequence[Mapping[str, Any]],
@@ -136,6 +153,7 @@ def assign_sections(
     main_candidates: Iterable[tuple[Hashable, Tag]],
     selected_is_main: bool,
     tag_prefix: str = "!",
+    selected_extra_candidates: Iterable[tuple[Hashable, Tag]] = (),
 ) -> tuple[dict[int, Hashable], list[str]]:
     """Assign Tagged Parameters to E16 encoders according to Encoder Sections.
 
@@ -149,6 +167,10 @@ def assign_sections(
         selected_is_main: True when the Selected Track is the Main Track.
         tag_prefix: The prefix that marks a Tagged Parameter, so warnings
             show each tag as the user typed it.
+        selected_extra_candidates: ``(key, Tag)`` pairs for the Selected Track
+            that aren't Tagged Parameters. They take only the encoders left
+            free after every Tagged Parameter. Ignored when
+            ``selected_is_main`` is true.
 
     Returns:
         A ``(assignments, warnings)`` pair where ``assignments`` maps 1-based
@@ -169,6 +191,7 @@ def assign_sections(
             tag_prefix,
             assignments,
             warnings,
+            selected_extra_candidates,
         )
 
     _assign_track_candidates(

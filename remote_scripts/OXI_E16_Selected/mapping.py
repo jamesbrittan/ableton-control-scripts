@@ -142,6 +142,9 @@ class MappingPlan:
             abbreviation (``tag_name`` for Tagged Parameters, return track name
             for send encoders).
         selected_is_main: True when the Selected Track is the Main Track.
+        overbridge_encoders: 1-based numbers of the encoders mapped from
+            ``extra_selected_candidates`` (Overbridge parameters), so their
+            Labels can use the Overbridge Short-name Table.
     """
 
     parameters: Mapping[int, Any]
@@ -150,6 +153,7 @@ class MappingPlan:
     # (Python dataclasses forbid mutable defaults like ``= {}``).
     source_names: Mapping[int, str] = field(default_factory=dict)
     selected_is_main: bool = False
+    overbridge_encoders: frozenset[int] = frozenset()
 
 
 def build_encoder_plan(
@@ -158,6 +162,7 @@ def build_encoder_plan(
     main_track: Any,
     tag_prefix: str,
     return_tracks: Sequence[Any] = (),
+    extra_selected_candidates: Sequence[tuple[Any, Tag]] = (),
 ) -> MappingPlan:
     """Resolve which Live parameter each E16 encoder (1-16) should control.
 
@@ -168,6 +173,10 @@ def build_encoder_plan(
         tag_prefix: Prefix identifying Tagged Parameters (default ``"!"``).
         return_tracks: Live's ``song.return_tracks`` sequence, used to supply
             raw return track names for send encoder Labels.
+        extra_selected_candidates: ``(parameter, Tag)`` pairs from outside the
+            Selected Track's Racks (the Overbridge parameters of a Voice
+            Track). They go after the Rack Tagged Parameters, so they only
+            fill encoders those leave free.
 
     Returns:
         A :class:`MappingPlan` mapping assigned 1-based encoder numbers to
@@ -183,9 +192,7 @@ def build_encoder_plan(
     )
 
     selected_candidates = (
-        []
-        if selected_is_main
-        else collect_tagged_candidates(selected_track, tag_prefix)
+        [] if selected_is_main else collect_tagged_candidates(selected_track, tag_prefix)
     )
     main_candidates = collect_tagged_candidates(main_track, tag_prefix)
 
@@ -199,14 +206,22 @@ def build_encoder_plan(
         main_candidates=[((param, tag.name), tag) for param, tag in main_candidates],
         selected_is_main=selected_is_main,
         tag_prefix=tag_prefix,
+        selected_extra_candidates=[
+            ((param, tag.name), tag) for param, tag in extra_selected_candidates
+        ],
     )
 
     parameters: dict[int, Any] = {}
     source_names: dict[int, str] = {}
+    overbridge_encoders: set[int] = set()
+    # Compare with ``==`` (not ``is``): see the Boost.Python note above.
+    extra_parameters = [param for param, _ in extra_selected_candidates]
     for encoder_num, assigned in assignments.items():
         param, tag_name = assigned
         parameters[encoder_num] = param
         source_names[encoder_num] = tag_name
+        if not selected_is_main and any(param == extra for extra in extra_parameters):
+            overbridge_encoders.add(encoder_num)
 
     # Map Sends A-D on the Selected Track (the Main Track has no sends).
     if is_valid_obj(selected_track) and not selected_is_main:
@@ -228,6 +243,7 @@ def build_encoder_plan(
         warnings=tuple(warnings),
         source_names=source_names,
         selected_is_main=selected_is_main,
+        overbridge_encoders=frozenset(overbridge_encoders),
     )
 
 

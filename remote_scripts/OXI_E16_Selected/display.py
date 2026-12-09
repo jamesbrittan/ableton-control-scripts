@@ -80,10 +80,27 @@ def scale_parameter_value14(parameter: Any) -> int | None:
 def build_labels(
     plan: MappingPlan,
     short_names: Mapping[str, str],
+    overbridge_short_names: Mapping[str, str] | None = None,
 ) -> dict[int, str]:
-    """Build and disambiguate the 16 E16 OLED Labels for ``plan``."""
+    """Build and disambiguate the 16 E16 OLED Labels for ``plan``.
+
+    Encoders mapped from Overbridge parameters also use the Overbridge
+    Short-name Table. ``short_names`` is looked up first, so the user's own
+    entries win.
+    """
+    merged_short_names = dict(short_names)
+    for name, short_label in (overbridge_short_names or {}).items():
+        # setdefault keeps the user's entry when both tables name the same
+        # parameter.
+        merged_short_names.setdefault(name, short_label)
+
     raw_labels = {
-        encoder_num: make_label(plan.source_names.get(encoder_num, ""), short_names)
+        encoder_num: make_label(
+            plan.source_names.get(encoder_num, ""),
+            merged_short_names
+            if encoder_num in plan.overbridge_encoders
+            else short_names,
+        )
         for encoder_num in range(1, NUM_ENCODERS + 1)
     }
     return dedupe_labels(raw_labels)
@@ -97,6 +114,7 @@ class E16Display:
         *,
         send_midi: Callable[[tuple[int, ...]], Any],
         short_names: Mapping[str, str] | None = None,
+        overbridge_short_names: Mapping[str, str] | None = None,
         manufacturer_id: int = DEFAULT_MANUFACTURER_ID,
         send_sysex_values: bool = False,
         log: Callable[[str], None] | None = None,
@@ -104,6 +122,9 @@ class E16Display:
         self._send_midi = send_midi
         # Copy into a plain dict (or an empty dict if None was passed).
         self._short_names: dict[str, str] = dict(short_names or ())
+        self._overbridge_short_names: dict[str, str] = dict(
+            overbridge_short_names or ()
+        )
         self._manufacturer_id = manufacturer_id
         self._send_sysex_values = bool(send_sysex_values)
         self._log = log
@@ -193,7 +214,7 @@ class E16Display:
         Hello), all 16 Labels, the Title and (if enabled) all 16 Values are
         resent regardless of cached values.
         """
-        labels = build_labels(plan, self._short_names)
+        labels = build_labels(plan, self._short_names, self._overbridge_short_names)
         for encoder_num in range(1, NUM_ENCODERS + 1):
             self._send_label(encoder_num, labels.get(encoder_num, ""), force=force)
 

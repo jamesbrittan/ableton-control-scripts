@@ -93,6 +93,84 @@ class E16ConfigValidationTests(unittest.TestCase):
                 self.assertEqual(cfg, DEFAULT_CONFIG)
                 self.assertTrue(errors)
 
+    def test_overbridge_settings_accepted_and_keep_prefix_space(self):
+        cfg, errors = validate_config(
+            {
+                "OVERBRIDGE_HOST_TRACK_NAME": "OB Host",
+                "OVERBRIDGE_VOICE_TRACK_PREFIX": "SYN ",
+                "OVERBRIDGE_VOICES": {"Kick": "T1", "Snare": "T2"},
+            }
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(cfg.overbridge_host_track_name, "OB Host")
+        self.assertEqual(cfg.overbridge_voice_track_prefix, "SYN ")
+        self.assertEqual(
+            cfg.overbridge_voices_dict(), {"Kick": "T1", "Snare": "T2"}
+        )
+
+    def test_overbridge_parameter_order_default_and_validation(self):
+        self.assertEqual(
+            DEFAULT_CONFIG.overbridge_parameter_order[:3],
+            ("Filter Frequency", "Filter Resonance", "Filter Env. Depth"),
+        )
+        self.assertEqual(DEFAULT_CONFIG.overbridge_parameter_order[-1], "LFO1 Depth")
+        cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": ["B", "A"]})
+        self.assertEqual((cfg.overbridge_parameter_order, errors), (("B", "A"), []))
+        cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": []})
+        self.assertEqual((cfg.overbridge_parameter_order, errors), ((), []))
+        for bad in ("Cutoff", ["A", 1], 5):
+            cfg, errors = validate_config({"OVERBRIDGE_PARAMETER_ORDER": bad})
+            self.assertEqual(cfg, DEFAULT_CONFIG)
+            self.assertTrue(errors)
+
+    def test_overbridge_modes_default_and_custom(self):
+        self.assertEqual(
+            DEFAULT_CONFIG.overbridge_modes_dict(),
+            {
+                "Amp Mode": {
+                    "0.00": ("Amp Sustain Level", "Amp Release Time"),
+                    "1.00": ("Amp Hold Time",),
+                }
+            },
+        )
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_MODES": {"Amp Mode": {"ADSR": ["Amp Hold Time"]}}}
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            cfg.overbridge_modes_dict(), {"Amp Mode": {"ADSR": ("Amp Hold Time",)}}
+        )
+        cfg, errors = validate_config({"OVERBRIDGE_MODES": {}})
+        self.assertEqual((cfg.overbridge_modes_dict(), errors), ({}, []))
+
+    def test_bad_overbridge_modes_fall_back_or_drop_the_entry(self):
+        cfg, errors = validate_config({"OVERBRIDGE_MODES": ["nope"]})
+        self.assertEqual(cfg, DEFAULT_CONFIG)
+        self.assertTrue(errors)
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_MODES": {"Good": {"A": ["x"]}, "Bad": {"A": "x"}, "": {}}}
+        )
+        self.assertEqual(cfg.overbridge_modes_dict(), {"Good": {"A": ("x",)}})
+        self.assertEqual(len(errors), 2)
+
+    def test_overbridge_defaults(self):
+        self.assertEqual(DEFAULT_CONFIG.overbridge_host_track_name, "Overbridge")
+        self.assertEqual(DEFAULT_CONFIG.overbridge_voice_track_prefix, "ST ")
+        self.assertEqual(DEFAULT_CONFIG.overbridge_voices_dict(), {})
+
+    def test_bad_overbridge_voice_entry_is_dropped_alone(self):
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_VOICES": {"Kick": "T1", "Snare": 2}}
+        )
+        self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1"})
+        self.assertEqual(len(errors), 1)
+
+    def test_overbridge_voice_entries_are_trimmed(self):
+        # A stray space would stop the prefix matching any parameter name.
+        cfg, errors = validate_config({"OVERBRIDGE_VOICES": {" Kick ": " T1 "}})
+        self.assertEqual(errors, [])
+        self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1"})
+
     def test_invalid_scalar_settings_fall_back_to_defaults(self):
         bad_cases = [
             {"MIDI_CHANNEL": 0},
@@ -102,8 +180,15 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"ENCODER_CCS": (1,) * 16},  # duplicates
             {"TAG_PREFIX": ""},
             {"SHORT_NAMES": ["not", "a", "dict"]},
-            {"SHORT_NAMES": {1: "Cut"}},
+            {"OVERBRIDGE_SHORT_NAMES": ["not", "a", "dict"]},
             {"SEND_SYSEX_VALUES": "yes"},
+            {"OVERBRIDGE_HOST_TRACK_NAME": ""},
+            {"OVERBRIDGE_HOST_TRACK_NAME": 5},
+            {"OVERBRIDGE_VOICE_TRACK_PREFIX": ""},
+            {"OVERBRIDGE_VOICE_TRACK_PREFIX": None},
+            {"OVERBRIDGE_VOICES": ["not", "a", "dict"]},
+            {"OVERBRIDGE_VOICES": {"Kick": 1}},
+            {"OVERBRIDGE_VOICES": {"Kick": " "}},
             {"SYSEX_MANUFACTURER_ID": 0x80},
         ]
         for raw in bad_cases:
@@ -143,6 +228,7 @@ class EditedConfigTests(unittest.TestCase):
         edits = {
             "MIDI_CHANNEL": ("99", "midi_channel", 1),
             "TAG_PREFIX": ("['!']", "tag_prefix", "!"),
+            "SHORT_NAMES": ("['not', 'a', 'dict']", "short_names", DEFAULT_CONFIG.short_names),
             "ENCODER_CCS": ("[1, 2, 3]", "encoder_ccs", tuple(range(1, 17))),
             "SYSEX_MANUFACTURER_ID": ("0x80", "sysex_manufacturer_id", 0x7D),
             "SECTIONS": (
@@ -167,6 +253,40 @@ class EditedConfigTests(unittest.TestCase):
         cfg, errors = validate_config({"SHORT_NAMES": {"Cutoff": "Cut", 5: "x"}})
         self.assertEqual(cfg.short_names_dict(), {"Cutoff": "Cut"})
         self.assertEqual(len(errors), 1)
+
+        cfg, errors = validate_config({"SHORT_NAMES": {1: "Cut"}})
+        self.assertEqual(cfg.short_names_dict(), {})
+        self.assertEqual(len(errors), 1)
+
+    def test_short_names_are_empty_by_default(self):
+        # The general table is empty so it never relabels unrelated plug-ins
+        # and Racks; the Syntakt names live in OVERBRIDGE_SHORT_NAMES.
+        self.assertEqual(DEFAULT_CONFIG.short_names_dict(), {})
+
+    def test_default_overbridge_short_names(self):
+        table = DEFAULT_CONFIG.overbridge_short_names_dict()
+        self.assertEqual(table["Filter Frequency"], "Freq")
+        self.assertEqual(table["Filter Resonance"], "Res")
+        self.assertEqual(table["Filter Env. Depth"], "Fdep")
+        self.assertEqual(table["Filter Decay Time"], "Fdec")
+        self.assertEqual(table["Amp Attack Time"], "Attk")
+        self.assertEqual(table["Amp Decay Time"], "Dec")
+        self.assertEqual(table["Amp Hold Time"], "Hold")
+        self.assertEqual(table["Amp Sustain Level"], "Sust")
+        self.assertEqual(table["Amp Release Time"], "Rel")
+        self.assertEqual(table["LFO1 Depth"], "LFO")
+
+    def test_bad_overbridge_short_name_entries_are_dropped_one_by_one(self):
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_SHORT_NAMES": {"Cutoff": "Cut", 5: "x"}}
+        )
+        self.assertEqual(cfg.overbridge_short_names_dict(), {"Cutoff": "Cut"})
+        self.assertEqual(len(errors), 1)
+
+    def test_overbridge_short_names_can_be_cleared(self):
+        cfg, errors = validate_config({"OVERBRIDGE_SHORT_NAMES": {}})
+        self.assertEqual(cfg.overbridge_short_names_dict(), {})
+        self.assertEqual(errors, [])
 
 
 class LogOnceCopyTests(unittest.TestCase):

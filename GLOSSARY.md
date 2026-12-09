@@ -48,6 +48,23 @@ _Avoid_: Takeover, snap
 A Rack macro (in any Rack on a track, including nested Racks) whose name starts with the tag prefix (default `!`), optionally followed by the encoder number it belongs on, as in `!5 Cutoff`. Only Tagged Parameters appear on the E16's macro encoders; untagged macros are left to Push.
 _Avoid_: Macro (on its own), focus device
 
+**Overbridge Host Track**:
+The track that hosts Elektron's Overbridge plug-in for a Syntakt, named `Overbridge` by default. Live only lists the plug-in parameters the user has added with the plug-in's Configure button.
+_Avoid_: Plug-in track
+
+**Voice Track**:
+A track whose name starts with the voice track prefix (default `ST `, including the space), such as `ST T1` (the number is Overbridge's own track number). While it is selected, the Overbridge Host Track's configured parameters whose names start with the voice's parameter prefix fill any free Selected Track encoders.
+_Avoid_: Syntakt track, ST track
+
+**Voice name**:
+The part of a Voice Track's name after the voice track prefix, ignoring Live's `#` track-number prefix: `T1 Kick` for `ST T1 Kick`.
+
+**Parameter prefix**:
+The text an Overbridge parameter's name must start with to belong to a voice, such as `T1` for `T1 Filter Frequency`. It is the voice name, then its first word, unless `OVERBRIDGE_VOICES` maps the voice name to another prefix. What remains of the parameter name after the prefix is its `tag_name`.
+
+**Mode parameter**:
+An Overbridge parameter (such as `T1 Amp Mode`) whose current setting decides which of a voice's other parameters to hide, as set in `OVERBRIDGE_MODES`. It is never put on an encoder itself.
+
 **Encoder Section**:
 A group of E16 encoders that share one source. By default: encoders 1–8 show the Selected Track's Tagged Parameters, 9–12 show the Main Track's Tagged Parameters (whatever is selected), and 13–16 show the Selected Track's Sends A–D. A Tagged Parameter only lands in the section for its own track.
 _Avoid_: Row, bank, page
@@ -60,4 +77,4 @@ _Avoid_: Name, slot text
 The E16 OLED header line (up to 15 characters).
 
 **Short-name Table**:
-A user-editable mapping from full parameter names to hand-picked Labels, which takes priority over automatic abbreviation.
+A user-editable mapping from full parameter names to hand-picked Labels, which takes priority over automatic abbreviation. `SHORT_NAMES` applies to every encoder; `OVERBRIDGE_SHORT_NAMES` is a second table used only for Overbridge parameters, and `SHORT_NAMES` wins where both name the same parameter.
