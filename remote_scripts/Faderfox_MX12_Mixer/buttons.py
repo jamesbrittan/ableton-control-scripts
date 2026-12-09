@@ -8,6 +8,9 @@ Handles momentary button presses and LED feedback for the two MX12 button rows:
   radio-style with only the Selected Track's Column lit, or all off when the
   Selected Track is not in a Column.
 
+On button release (``value <= 0``), the current LED state for that button is
+re-sent so momentary releases on the MX12 never leave an active LED dark.
+
 This module imports only the Python standard library and sibling pure modules
 (never ``Live`` or ``ableton``) so it can be unit-tested outside Live.
 """
@@ -50,10 +53,14 @@ class ButtonRows:
     def on_mute_button(self, column_index: int, value: int) -> bool:
         """Handle a Mute Row button CC for 0-based Column ``column_index``.
 
-        Buttons are momentary: acts on press (``value > 0``) and ignores
-        release (``value == 0``). Returns True if ``track.mute`` was toggled.
+        Buttons are momentary: toggles ``track.mute`` on press (``value > 0``)
+        and re-sends that button's LED state on release (``value <= 0``). The
+        MX12 clears grey-row LEDs on momentary release even in ``EHt`` mode, so
+        re-sending on release keeps unmuted tracks lit. Returns True if
+        ``track.mute`` was toggled.
         """
         if value <= 0:
+            self.send_mute_led(column_index)
             return False
         if not (0 <= column_index < self._config.num_track_columns):
             return False
@@ -72,15 +79,23 @@ class ButtonRows:
     def on_select_button(self, column_index: int, value: int, song_view: Any) -> bool:
         """Handle a Select Row button CC for 0-based Column ``column_index``.
 
-        Acts on press (``value > 0``) and ignores release (``value == 0``).
-        Sets ``song_view.selected_track`` directly via Live's API so Push 3
-        and the E16 script follow through Live's own selection listener.
+        Acts on press (``value > 0``) and re-sends that button's LED state on
+        release (``value <= 0``) so momentary release cannot leave the active
+        LED dark. Sets ``song_view.selected_track`` directly via Live's API so
+        Push 3 and the E16 script follow through Live's own selection listener.
         """
-        if value <= 0:
-            return False
         if not (0 <= column_index < len(self._config.select_button_ccs)):
             return False
         if not _is_live_object(song_view):
+            return False
+
+        if value <= 0:
+            try:
+                selected_track = song_view.selected_track
+            except Exception as exc:
+                self._report(f"Could not read selected track: {exc}")
+                return False
+            self.send_select_led(column_index, selected_track)
             return False
 
         track = self._columns.track_for_column(column_index)
@@ -123,6 +138,22 @@ class ButtonRows:
         for column_index in range(len(self._config.mute_button_ccs)):
             self.send_mute_led(column_index)
 
+    def _emit_select_led(self, column_index: int, selected_column: int | None) -> None:
+        cc = self._config.select_button_ccs[column_index]
+        led_value = (
+            self._config.led_on
+            if column_index == selected_column
+            else self._config.led_off
+        )
+        self._emit_led(cc, led_value)
+
+    def send_select_led(self, column_index: int, selected_track: Any) -> None:
+        """Send the current Select Row LED state for 0-based Column ``column_index``."""
+        if not (0 <= column_index < len(self._config.select_button_ccs)):
+            return
+        selected_column = self._columns.column_for_track(selected_track)
+        self._emit_select_led(column_index, selected_column)
+
     def send_select_leds(self, selected_track: Any) -> None:
         """Send radio-style LED states for all 12 Select Row buttons.
 
@@ -131,13 +162,8 @@ class ButtonRows:
         return track, a group child, or a track beyond Column 11).
         """
         selected_column = self._columns.column_for_track(selected_track)
-        for column_index, cc in enumerate(self._config.select_button_ccs):
-            led_value = (
-                self._config.led_on
-                if column_index == selected_column
-                else self._config.led_off
-            )
-            self._emit_led(cc, led_value)
+        for column_index in range(len(self._config.select_button_ccs)):
+            self._emit_select_led(column_index, selected_column)
 
     def send_all_leds(self, selected_track: Any) -> None:
         """Send every Mute Row and Select Row LED (start, rebuild, Set load)."""

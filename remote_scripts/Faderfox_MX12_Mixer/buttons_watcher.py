@@ -109,9 +109,9 @@ class ButtonsWatcher(EventObject):
         element = self._elements_by_cc.get(cc)
         if element is not None:
             try:
-                # force=True ensures the MX12 LED is always updated on full
-                # refreshes (start, Columns rebuild, Set load) regardless of
-                # ableton.v2's last-sent value cache.
+                # force=True bypasses ableton.v2's last-sent value cache so full
+                # refreshes (start, Columns rebuild, Set load) and momentary
+                # button-release LED re-syncs always transmit the MIDI CC.
                 element.send_value(value, force=True)
             except Exception as exc:  # Never raise into Live.
                 self._log_problem(f"Could not send LED for CC {cc}: {exc}")
