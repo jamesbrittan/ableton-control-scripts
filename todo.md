@@ -640,6 +640,27 @@ Validate the config at start: each encoder appears in at most one section, and t
 
 ---
 
+## T19: E16: Overbridge (Syntakt) parameters from Voice Tracks
+
+**Spec of record:** GitHub issue #39 (built in PR #40). Decision: [`docs/adr/0003-overbridge-direct-parameter-mapping.md`](docs/adr/0003-overbridge-direct-parameter-mapping.md). This entry is a summary for orientation, so change the issue first if the behaviour changes.
+
+**Files:** `remote_scripts/OXI_E16_Selected/overbridge.py` (pure), plus changes to `config.py`, `mapping.py`, `tags.py`, `display.py`, `watch_targets.py`, `watch.py`, `surface.py` and the matching tests.
+
+**Description:**
+- **Tracks:** the Overbridge Host Track is named `Overbridge` (case-insensitive); a Voice Track's name starts with `ST ` (`ST T1`, `ST T1 Kick`). Live's `#` or track-number prefix is ignored on both.
+- **Parameters:** a voice's parameters are the host plug-in's configured parameters whose names start with the parameter prefix (voice name, then its first word, or an `OVERBRIDGE_VOICES` override) plus a separator. They fill free Selected Track encoders after Rack Tagged Parameters, ordered by `OVERBRIDGE_PARAMETER_ORDER`.
+- **Modes:** `OVERBRIDGE_MODES` hides the parameters that don't apply to a voice's mode parameter setting (`T1 Amp Mode`: `0.00` AHD hides sustain and release, `1.00` ADSR hides hold). The mode parameter is never mapped.
+- **Labels:** `OVERBRIDGE_SHORT_NAMES` (Syntakt names such as `Freq`, `Res`, `Fdep`) applies only to Overbridge encoders. `SHORT_NAMES` stays empty and wins where both match.
+- **Refresh:** the watcher re-reads when `Song.tracks`, the host's `name` or `devices`, the Selected Track's name or the mode parameter's `value` change. Overflow and no-match problems are logged once.
+
+**Not in version 1:** configuring the plug-in's parameter list automatically (Live has no API), auto-discovering voices, and re-reading when an unselected track is renamed to `Overbridge`.
+
+**Acceptance criteria:** see issue #39. Live checks are tracked in `#31` and hardware checks in `#18`.
+
+**Depends on:** T10, T11, T12.
+
+---
+
 ## Suggested order
 
-T0 and T1 → T2, T3, T4 and T5 (in parallel, pure) → T6 → T7, T8 → T9 → T10 → T11 → T12 → T13 → T14 → T15 (only if needed) → T16 → T17. T18 comes later.
+T0 and T1 → T2, T3, T4 and T5 (in parallel, pure) → T6 → T7, T8 → T9 → T10 → T11 → T12 → T13 → T14 → T15 (only if needed) → T16 → T17. T18 comes later. T19 (Overbridge) builds on T10–T12 and is independent of the MX12 tasks.

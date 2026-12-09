@@ -5,7 +5,7 @@ Vibe coded, not serious work. Expect mistakes.
 Two Ableton Live 12 Remote Scripts (plus a companion Lua script for the OXI E16) designed to work alongside an Ableton Push 3 in a fixed 12-Column Live Set:
 
 - **`Faderfox_MX12_Mixer`** gives global mixer control across the first 11 Top-level Tracks and the Main Track, with hardware-truth Pick-up, Mute Row and Select Row LED feedback, and Hardware Recall.
-- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx.
+- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
 
 See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide and the codebase.
 
@@ -188,7 +188,7 @@ When the Overbridge plug-in is hosted on one track and each Syntakt voice has it
 3. On the Overbridge plug-in, press **Configure** (the wrench) and click the parameters you want. Live only exposes configured parameters, in no order you can rely on, so you can add them in any order: the script orders them by name (`OVERBRIDGE_PARAMETER_ORDER`). Live stores this list in the Live Set, not in a plug-in preset (Overbridge's own presets don't carry it), so save the Set, or keep a template Set with the configured Overbridge track (Live's *Save Live Set As Template*). Live has no way for a script to configure the list.
 4. A parameter belongs to a voice when its name starts with the voice's parameter prefix followed by a space, colon, dash, underscore or dot (`T1 Cutoff`, `T1: Reso`). By default the parameter prefix is the voice name, or its first word if the full voice name matches nothing (`ST T1 Kick` tries `T1 Kick`, then `T1`). Overbridge names parameters by its own track number (`T1 Filter Frequency`), which is why the track name carries the number. To use other track names instead, map each voice name to its parameter prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}` for a track called `ST Kick`. For readable Labels, `OVERBRIDGE_SHORT_NAMES` in `config.py` holds a Short-name Table for Overbridge parameters only (`Freq`, `Res`, `Fdep`, `Fdec`, `Attk`, `Dec`, `Hold`, `Sust`, `Rel`, `LFO`), so it never relabels Rack Tagged Parameters or other plug-ins. Edit or clear it freely; your own `SHORT_NAMES` entries win if both name the same parameter.
 5. Select `ST T1`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
-6. **Amp envelope mode (AHD or ADSR):** expose `T1 Amp Mode` as well. Overbridge keeps the parameters of both modes exposed, so the script reads the mode and hides the ones that don't apply (by default `Amp Hold Time` in ADSR mode, and `Amp Sustain Level` and `Amp Release Time` in AHD mode), re-mapping the encoders when you change the mode. `Amp Mode` itself is never put on an encoder. Edit `OVERBRIDGE_MODES` to change what each mode hides. If the script can't read the mode, it shows every parameter and logs why.
+6. **Amp envelope mode (AHD or ADSR):** expose `T1 Amp Mode` as well. Overbridge keeps the parameters of both modes exposed, so the script reads the mode and hides the ones that don't apply (by default `Amp Hold Time` in ADSR mode, and `Amp Sustain Level` and `Amp Release Time` in AHD mode), re-mapping the encoders when you change the mode. `Amp Mode` itself is never put on an encoder. Edit `OVERBRIDGE_MODES` to change what each mode hides. If the script can't read the mode, it shows every parameter and logs why. **Recommended default — AHD:** Overbridge VST3 reports `0.00` (AHD) for every track's `Amp Mode` on initial Set load regardless of Syntakt state or Total Recall until the switch is touched (`#43`). Defaulting Syntakt tracks to AHD keeps the E16 accurate on load and fits all 8 controls (`Freq`, `Res`, `Fdep`, `Fdec`, `Attk`, `Dec`, `Hold`, `LFO`); flipping any track to ADSR mid-session still swaps to `Sust` and `Rel` live.
 
 If nothing matches, `Log.txt` lists the parameter names Live can see. If a voice exposes more parameters than there are free encoders (for example in ADSR mode with the default order), the extra ones are left off and `Log.txt` says so. Reselect the track after changing the Configure list or after renaming an unselected track to `Overbridge`, because Live gives no notification for either. If Labels appear on the E16 but some encoders do not respond, check Live's `Cmd+M` MIDI Mappings list for stale manual mappings on those CCs or parameters.
 
@@ -300,6 +300,7 @@ Confirmed on Ableton Live 12.4 (macOS) with a Faderfox MX12 and an OXI E16 (trac
 - **E16 plain CC + Lua labels:** One E16 scene cleanly mixes plain CC encoders (Live-native CC LED ring feedback) with the label-only [`lua/e16_live.e16script`](lua/e16_live.e16script) script, with no minifier warning in the OXI App.
 - **E16 USB ports & blanking:** macOS exposes `OXI E16 (Port 1)` through `Port 3`; Live uses `OXI E16 (Port 1)`, `USB_OUT = 3` in Lua reaches Live cleanly, and `slots.update(i, "")` blanks OLED slots with no default abbreviations.
 - **Live 12 rename listeners:** `DeviceParameter.name` fires listeners in Live 12, so renaming a Rack macro updates E16 Labels immediately.
+- **Overbridge (Syntakt, tracked in `#39`, `#43`):** with the Overbridge plug-in hosted on an `Overbridge` track and voices on `ST T<n>` tracks, the E16 maps the configured `T<n> …` plug-in parameters in both directions (encoder to Syntakt, and Syntakt to the LED rings); digital and analogue tracks (`T1`–`T7`, `T9`–`T12`) share the same parameter names (including `Filter Env. Depth` and `LFO1 Depth`); `T<n> Amp Mode` is a continuous 0.00–1.00 parameter (0.00 AHD, 1.00 ADSR) whose listener fires live when toggled mid-session, though Overbridge VST3 v2.26.10 reports `0.00` for every track on initial Set load regardless of Syntakt state or Total Recall (so defaulting Syntakt tracks to AHD is recommended); `#` track-number prefixes on track names are handled; and the OLED Labels read `Freq`, `Res`, `Fdep` and so on from `OVERBRIDGE_SHORT_NAMES`.
 
 ---
 
@@ -324,12 +325,13 @@ luac -p lua/e16_live.e16script
 | Path | Contents |
 | --- | --- |
 | `remote_scripts/Faderfox_MX12_Mixer/` | MX12 Remote Script (Columns 1–12, Pick-up, Mute/Select Rows, Hardware Recall) |
-| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title) |
+| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Overbridge Voice Track parameters) |
 | `lua/e16_live.e16script` | Companion OXI E16 Lua scene script (Labels, Title, page cleanup, `04` Hello) |
 | `tests/` | `unittest` suite for all pure Python modules |
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology used across code and docs |
 | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | Coding rules and review heuristics |
-| [`docs/adr/`](docs/adr/) | Architecture Decision Records ([`0001-mx12-hardware-is-truth.md`](docs/adr/0001-mx12-hardware-is-truth.md), [`0002-framework-choice.md`](docs/adr/0002-framework-choice.md)) |
+| [`docs/adr/`](docs/adr/) | Architecture Decision Records ([`0001-mx12-hardware-is-truth.md`](docs/adr/0001-mx12-hardware-is-truth.md), [`0002-framework-choice.md`](docs/adr/0002-framework-choice.md), [`0003-overbridge-direct-parameter-mapping.md`](docs/adr/0003-overbridge-direct-parameter-mapping.md)) |
+| [`AGENTS.md`](AGENTS.md) | Orientation for contributors and coding agents: conventions, Live 12 API quirks and the PR workflow |
 
 ---
 
