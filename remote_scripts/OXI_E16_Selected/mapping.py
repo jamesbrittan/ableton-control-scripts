@@ -142,6 +142,9 @@ class MappingPlan:
             abbreviation (``tag_name`` for Tagged Parameters, return track name
             for send encoders).
         selected_is_main: True when the Selected Track is the Main Track.
+        overbridge_encoders: 1-based numbers of the encoders mapped from
+            ``extra_selected_candidates`` (Overbridge parameters), so their
+            Labels can use the Overbridge Short-name Table.
     """
 
     parameters: Mapping[int, Any]
@@ -150,6 +153,7 @@ class MappingPlan:
     # (Python dataclasses forbid mutable defaults like ``= {}``).
     source_names: Mapping[int, str] = field(default_factory=dict)
     selected_is_main: bool = False
+    overbridge_encoders: frozenset[int] = frozenset()
 
 
 def build_encoder_plan(
@@ -209,10 +213,15 @@ def build_encoder_plan(
 
     parameters: dict[int, Any] = {}
     source_names: dict[int, str] = {}
+    overbridge_encoders: set[int] = set()
+    # Compare with ``==`` (not ``is``): see the Boost.Python note above.
+    extra_parameters = [param for param, _ in extra_selected_candidates]
     for encoder_num, assigned in assignments.items():
         param, tag_name = assigned
         parameters[encoder_num] = param
         source_names[encoder_num] = tag_name
+        if not selected_is_main and any(param == extra for extra in extra_parameters):
+            overbridge_encoders.add(encoder_num)
 
     # Map Sends A-D on the Selected Track (the Main Track has no sends).
     if is_valid_obj(selected_track) and not selected_is_main:
@@ -234,6 +243,7 @@ def build_encoder_plan(
         warnings=tuple(warnings),
         source_names=source_names,
         selected_is_main=selected_is_main,
+        overbridge_encoders=frozenset(overbridge_encoders),
     )
 
 

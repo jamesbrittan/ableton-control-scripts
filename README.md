@@ -186,22 +186,7 @@ When the Overbridge plug-in is hosted on one track and each Syntakt voice has it
 1. Name the track hosting the plug-in `Overbridge` (the Overbridge Host Track).
 2. Name each voice's track `ST T1`, `ST T2` and so on, matching Overbridge's own track numbers (`ST T9` for the first analogue track, as the plug-in names those `T9 …`). The prefix `ST ` (including the space) marks a Voice Track. Anything after the number is ignored, so `ST T1 Kick` also works. Live's `#` track-number prefix (`# Overbridge`, `# ST T1 Kick`, or its expanded track number) is ignored on both host and voice tracks.
 3. On the Overbridge plug-in, press **Configure** (the wrench) and click the parameters you want. Live only exposes configured parameters, in no order you can rely on, so you can add them in any order: the script orders them by name (`OVERBRIDGE_PARAMETER_ORDER`). Live stores this list in the Live Set, not in a plug-in preset (Overbridge's own presets don't carry it), so save the Set, or keep a template Set with the configured Overbridge track (Live's *Save Live Set As Template*). Live has no way for a script to configure the list.
-4. A parameter belongs to a voice when its name starts with the voice's parameter prefix followed by a space, colon, dash, underscore or dot (`T1 Cutoff`, `T1: Reso`). By default the parameter prefix is the voice name, or its first word if the full voice name matches nothing (`ST T1 Kick` tries `T1 Kick`, then `T1`). Overbridge names parameters by its own track number (`T1 Filter Frequency`), which is why the track name carries the number. To use other track names instead, map each voice name to its parameter prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}` for a track called `ST Kick`. For readable Labels, copy this Syntakt table into `SHORT_NAMES` in `config.py` (it is empty by default, so it never relabels parameters from other plug-ins or Racks):
-
-   ```python
-   SHORT_NAMES: dict[str, str] = {
-       "Filter Frequency": "Freq",
-       "Filter Resonance": "Res",
-       "Filter Env. Depth": "Fdep",
-       "Filter Decay Time": "Fdec",
-       "Amp Attack Time": "Attk",
-       "Amp Decay Time": "Dec",
-       "Amp Hold Time": "Hold",
-       "Amp Sustain Level": "Sust",
-       "Amp Release Time": "Rel",
-       "LFO1 Depth": "LFO",
-   }
-   ```
+4. A parameter belongs to a voice when its name starts with the voice's parameter prefix followed by a space, colon, dash, underscore or dot (`T1 Cutoff`, `T1: Reso`). By default the parameter prefix is the voice name, or its first word if the full voice name matches nothing (`ST T1 Kick` tries `T1 Kick`, then `T1`). Overbridge names parameters by its own track number (`T1 Filter Frequency`), which is why the track name carries the number. To use other track names instead, map each voice name to its parameter prefix with `OVERBRIDGE_VOICES`, for example `{"Kick": "T1"}` for a track called `ST Kick`. For readable Labels, `OVERBRIDGE_SHORT_NAMES` in `config.py` holds a Short-name Table for Overbridge parameters only (`Freq`, `Res`, `Fdep`, `Fdec`, `Attk`, `Dec`, `Hold`, `Sust`, `Rel`, `LFO`), so it never relabels Rack Tagged Parameters or other plug-ins. Edit or clear it freely; your own `SHORT_NAMES` entries win if both name the same parameter.
 5. Select `ST T1`: its parameters fill the free encoders in 1–8 after any Rack Tagged Parameters.
 6. **Amp envelope mode (AHD or ADSR):** expose `T1 Amp Mode` as well. Overbridge keeps the parameters of both modes exposed, so the script reads the mode and hides the ones that don't apply (by default `Amp Hold Time` in ADSR mode, and `Amp Sustain Level` and `Amp Release Time` in AHD mode), re-mapping the encoders when you change the mode. `Amp Mode` itself is never put on an encoder. Edit `OVERBRIDGE_MODES` to change what each mode hides. If the script can't read the mode, it shows every parameter and logs why.
 
@@ -254,7 +239,8 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | `ENCODER_CCS` | `tuple(range(1, 17))` (CC 1–16) | Absolute CC numbers for E16 encoders 1–16 |
 | `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout; each encoder 1–16 may appear in at most one section |
 | `TAG_PREFIX` | `"!"` | Prefix marking a Rack macro as a Tagged Parameter |
-| `SHORT_NAMES` | `{}` | Short-name Table mapping full parameter names to hand-picked 4-character Labels (see *Overbridge voices* for a ready-made Syntakt table) |
+| `SHORT_NAMES` | `{}` | Short-name Table mapping full parameter names to hand-picked 4-character Labels, for every encoder |
+| `OVERBRIDGE_SHORT_NAMES` | Syntakt names (`Freq`, `Res`, `Fdep`, `Fdec`, `Attk`, `Dec`, `Hold`, `Sust`, `Rel`, `LFO`) | Short-name Table used only for Overbridge parameters; `SHORT_NAMES` entries take priority |
 | `OVERBRIDGE_HOST_TRACK_NAME` | `"Overbridge"` | Name of the Overbridge Host Track (case-insensitive) |
 | `OVERBRIDGE_VOICE_TRACK_PREFIX` | `"ST "` | Track-name prefix marking a Voice Track (the space matters) |
 | `OVERBRIDGE_VOICES` | `{}` | Optional map from a voice name to the prefix its Overbridge parameters use |

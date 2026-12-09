@@ -47,8 +47,8 @@ TAG_PREFIX = "!"
 
 # Optional Short-name Table: maps full parameter names (matched case-insensitively)
 # to hand-picked 4-character Labels, taking priority over automatic abbreviation.
-# Empty by default. The README lists a ready-made table for Syntakt Overbridge
-# parameters that you can copy in.
+# Empty by default. It applies to every encoder, and wins over
+# OVERBRIDGE_SHORT_NAMES below when both name the same parameter.
 SHORT_NAMES: dict[str, str] = {}
 
 # Overbridge (Elektron Syntakt) support. The Overbridge plug-in lives on the track
@@ -61,6 +61,21 @@ OVERBRIDGE_VOICE_TRACK_PREFIX = "ST "
 # Optional: map a voice name to a different parameter-name prefix, for example
 # {"Kick": "T1"} if the plug-in names that voice's parameters "T1 ...".
 OVERBRIDGE_VOICES: dict[str, str] = {}
+# Short-name Table for Overbridge parameters only (names without the voice's
+# parameter prefix, matched case-insensitively). Unlike SHORT_NAMES it never
+# relabels Rack Tagged Parameters or Sends. Edit or clear it freely.
+OVERBRIDGE_SHORT_NAMES: dict[str, str] = {
+    "Filter Frequency": "Freq",
+    "Filter Resonance": "Res",
+    "Filter Env. Depth": "Fdep",
+    "Filter Decay Time": "Fdec",
+    "Amp Attack Time": "Attk",
+    "Amp Decay Time": "Dec",
+    "Amp Hold Time": "Hold",
+    "Amp Sustain Level": "Sust",
+    "Amp Release Time": "Rel",
+    "LFO1 Depth": "LFO",
+}
 # Order in which a voice's parameters take encoders (names without the voice
 # prefix, matched ignoring case). Live lists plug-in parameters in an arbitrary
 # order, so this is what decides which encoder is which. Parameters not listed
@@ -124,6 +139,18 @@ class E16Config:
     overbridge_host_track_name: str = "Overbridge"
     overbridge_voice_track_prefix: str = "ST "
     overbridge_voices: tuple[tuple[str, str], ...] = ()
+    overbridge_short_names: tuple[tuple[str, str], ...] = (
+        ("Filter Frequency", "Freq"),
+        ("Filter Resonance", "Res"),
+        ("Filter Env. Depth", "Fdep"),
+        ("Filter Decay Time", "Fdec"),
+        ("Amp Attack Time", "Attk"),
+        ("Amp Decay Time", "Dec"),
+        ("Amp Hold Time", "Hold"),
+        ("Amp Sustain Level", "Sust"),
+        ("Amp Release Time", "Rel"),
+        ("LFO1 Depth", "LFO"),
+    )
     overbridge_parameter_order: tuple[str, ...] = (
         "Filter Frequency",
         "Filter Resonance",
@@ -156,6 +183,10 @@ class E16Config:
     def short_names_dict(self) -> dict[str, str]:
         """Return the Short-name Table as a plain dictionary."""
         return dict(self.short_names)
+
+    def overbridge_short_names_dict(self) -> dict[str, str]:
+        """Return the Overbridge Short-name Table as a plain dictionary."""
+        return dict(self.overbridge_short_names)
 
     def overbridge_voices_dict(self) -> dict[str, str]:
         """Return the Overbridge voice-prefix table as a plain dictionary."""
@@ -392,6 +423,26 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
                     f"SHORT_NAMES entry {_show(key)}: {_show(value)} must be text to text; ignoring it"
                 )
 
+    ob_short_names_raw = raw.get(
+        "OVERBRIDGE_SHORT_NAMES", defaults.overbridge_short_names_dict()
+    )
+    if not isinstance(ob_short_names_raw, Mapping):
+        errors.append(
+            "OVERBRIDGE_SHORT_NAMES must be a dictionary of text to text; "
+            "using the factory default"
+        )
+        overbridge_short_names = list(defaults.overbridge_short_names)
+    else:
+        overbridge_short_names = []
+        for key, value in ob_short_names_raw.items():
+            if isinstance(key, str) and isinstance(value, str):
+                overbridge_short_names.append((key, value))
+            else:
+                errors.append(
+                    f"OVERBRIDGE_SHORT_NAMES entry {_show(key)}: {_show(value)} "
+                    "must be text to text; ignoring it"
+                )
+
     voices_raw = raw.get("OVERBRIDGE_VOICES", {})
     overbridge_voices: list[tuple[str, str]] = []
     if not isinstance(voices_raw, Mapping):
@@ -436,6 +487,7 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             overbridge_host_track_name=overbridge_host_track_name,
             overbridge_voice_track_prefix=overbridge_voice_track_prefix,
             overbridge_voices=tuple(overbridge_voices),
+            overbridge_short_names=tuple(overbridge_short_names),
             overbridge_parameter_order=overbridge_parameter_order,
             overbridge_modes=overbridge_modes,
             send_sysex_values=send_sysex_values,

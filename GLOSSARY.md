@@ -77,4 +77,4 @@ _Avoid_: Name, slot text
 The E16 OLED header line (up to 15 characters).
 
 **Short-name Table**:
-A user-editable mapping from full parameter names to hand-picked Labels, which takes priority over automatic abbreviation.
+A user-editable mapping from full parameter names to hand-picked Labels, which takes priority over automatic abbreviation. `SHORT_NAMES` applies to every encoder; `OVERBRIDGE_SHORT_NAMES` is a second table used only for Overbridge parameters, and `SHORT_NAMES` wins where both name the same parameter.

@@ -180,6 +180,7 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"ENCODER_CCS": (1,) * 16},  # duplicates
             {"TAG_PREFIX": ""},
             {"SHORT_NAMES": ["not", "a", "dict"]},
+            {"OVERBRIDGE_SHORT_NAMES": ["not", "a", "dict"]},
             {"SEND_SYSEX_VALUES": "yes"},
             {"OVERBRIDGE_HOST_TRACK_NAME": ""},
             {"OVERBRIDGE_HOST_TRACK_NAME": 5},
@@ -258,9 +259,34 @@ class EditedConfigTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
 
     def test_short_names_are_empty_by_default(self):
-        # The Syntakt table lives in the README so it can't relabel the
-        # parameters of unrelated plug-ins and Racks.
+        # The general table is empty so it never relabels unrelated plug-ins
+        # and Racks; the Syntakt names live in OVERBRIDGE_SHORT_NAMES.
         self.assertEqual(DEFAULT_CONFIG.short_names_dict(), {})
+
+    def test_default_overbridge_short_names(self):
+        table = DEFAULT_CONFIG.overbridge_short_names_dict()
+        self.assertEqual(table["Filter Frequency"], "Freq")
+        self.assertEqual(table["Filter Resonance"], "Res")
+        self.assertEqual(table["Filter Env. Depth"], "Fdep")
+        self.assertEqual(table["Filter Decay Time"], "Fdec")
+        self.assertEqual(table["Amp Attack Time"], "Attk")
+        self.assertEqual(table["Amp Decay Time"], "Dec")
+        self.assertEqual(table["Amp Hold Time"], "Hold")
+        self.assertEqual(table["Amp Sustain Level"], "Sust")
+        self.assertEqual(table["Amp Release Time"], "Rel")
+        self.assertEqual(table["LFO1 Depth"], "LFO")
+
+    def test_bad_overbridge_short_name_entries_are_dropped_one_by_one(self):
+        cfg, errors = validate_config(
+            {"OVERBRIDGE_SHORT_NAMES": {"Cutoff": "Cut", 5: "x"}}
+        )
+        self.assertEqual(cfg.overbridge_short_names_dict(), {"Cutoff": "Cut"})
+        self.assertEqual(len(errors), 1)
+
+    def test_overbridge_short_names_can_be_cleared(self):
+        cfg, errors = validate_config({"OVERBRIDGE_SHORT_NAMES": {}})
+        self.assertEqual(cfg.overbridge_short_names_dict(), {})
+        self.assertEqual(errors, [])
 
 
 class LogOnceCopyTests(unittest.TestCase):

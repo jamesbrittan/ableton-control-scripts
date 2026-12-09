@@ -54,6 +54,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 self._display = E16Display(
                     send_midi=self._send_midi,
                     short_names=self._config.short_names_dict(),
+                    overbridge_short_names=self._config.overbridge_short_names_dict(),
                     manufacturer_id=self._config.sysex_manufacturer_id,
                     send_sysex_values=self._config.send_sysex_values,
                     log=self._log,

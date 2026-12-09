@@ -198,6 +198,8 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
         self.assertEqual(plan.parameters[3], extra_a)
         self.assertEqual(plan.parameters[4], extra_b)
         self.assertEqual(plan.source_names[3], "Cutoff")
+        # Only the encoders filled from extra candidates are Overbridge ones.
+        self.assertEqual(plan.overbridge_encoders, frozenset({3, 4}))
 
     def test_extra_candidates_ignored_when_main_track_selected(self):
         main = _StubTrack("Main")
