@@ -131,7 +131,7 @@ class StructureWatcher(EventObject):
         self._dynamic_slots.append(slot)
 
     def rebuild(
-        self, selected_track, main_track, overbridge_host=None, mode_parameters=()
+        self, selected_track, main_track, host_track=None, mode_parameters=()
     ) -> None:
         """Drop all old dynamic listeners and attach listeners for both tracks.
 
@@ -140,7 +140,7 @@ class StructureWatcher(EventObject):
         """
         self._clear_dynamic_slots()
         for subscription in collect_watch_subscriptions(
-            selected_track, main_track, overbridge_host, mode_parameters
+            selected_track, main_track, host_track, mode_parameters
         ):
             self._attach_dynamic_slot(subscription.subject, subscription.event_name)
 

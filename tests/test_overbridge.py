@@ -380,8 +380,23 @@ class ReadModeNameTests(unittest.TestCase):
         self.assertIsNone(read_mode_name(_ModeParam("m", 3)))
 
 
-class DefaultOverbridgeLabelsTests(unittest.TestCase):
-    def test_default_short_names_produce_clean_labels_for_both_modes(self):
+# The Short-name Table the README suggests for Syntakt Overbridge parameters.
+_README_SHORT_NAMES = {
+    "Filter Frequency": "Freq",
+    "Filter Resonance": "Res",
+    "Filter Env. Depth": "Fdep",
+    "Filter Decay Time": "Fdec",
+    "Amp Attack Time": "Attk",
+    "Amp Decay Time": "Dec",
+    "Amp Hold Time": "Hold",
+    "Amp Sustain Level": "Sust",
+    "Amp Release Time": "Rel",
+    "LFO1 Depth": "LFO",
+}
+
+
+class ReadmeOverbridgeLabelsTests(unittest.TestCase):
+    def test_readme_short_names_produce_clean_labels_for_both_modes(self):
         class _ContinuousMode(_StubParam):
             is_quantized = False
 
@@ -404,7 +419,7 @@ class DefaultOverbridgeLabelsTests(unittest.TestCase):
             "T1 Amp Release Time",
             "T1 LFO1 Depth",
         )
-        short_names = DEFAULT_CONFIG.short_names_dict()
+        short_names = _README_SHORT_NAMES
 
         ahd = collect_voice_candidates(
             _StubTrack("ST T1 Kick"),

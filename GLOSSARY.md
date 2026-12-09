@@ -53,8 +53,17 @@ The track that hosts Elektron's Overbridge plug-in for a Syntakt, named `Overbri
 _Avoid_: Plug-in track
 
 **Voice Track**:
-A track whose name starts with the voice prefix (default `ST `, including the space), such as `ST T1` (the number is Overbridge's own track number). While it is selected, the Overbridge Host Track's configured parameters whose names start with the voice name fill any free Selected Track encoders.
+A track whose name starts with the voice track prefix (default `ST `, including the space), such as `ST T1` (the number is Overbridge's own track number). While it is selected, the Overbridge Host Track's configured parameters whose names start with the voice's parameter prefix fill any free Selected Track encoders.
 _Avoid_: Syntakt track, ST track
+
+**Voice name**:
+The part of a Voice Track's name after the voice track prefix, ignoring Live's `#` track-number prefix: `T1 Kick` for `ST T1 Kick`.
+
+**Parameter prefix**:
+The text an Overbridge parameter's name must start with to belong to a voice, such as `T1` for `T1 Filter Frequency`. It is the voice name, then its first word, unless `OVERBRIDGE_VOICES` maps the voice name to another prefix. What remains of the parameter name after the prefix is its `tag_name`.
+
+**Mode parameter**:
+An Overbridge parameter (such as `T1 Amp Mode`) whose current setting decides which of a voice's other parameters to hide, as set in `OVERBRIDGE_MODES`. It is never put on an encoder itself.
 
 **Encoder Section**:
 A group of E16 encoders that share one source. By default: encoders 1–8 show the Selected Track's Tagged Parameters, 9–12 show the Main Track's Tagged Parameters (whatever is selected), and 13–16 show the Selected Track's Sends A–D. A Tagged Parameter only lands in the section for its own track.

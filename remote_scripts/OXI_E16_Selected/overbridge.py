@@ -31,7 +31,8 @@ PLUGIN_CLASS_NAMES = frozenset(("PluginDevice", "AuPluginDevice"))
 _SEPARATORS = " :-_."
 
 # Rules that hide parameters which don't apply in the voice's current mode:
-# mode parameter label -> mode name -> labels to hide. Matching ignores case.
+# mode parameter tag_name -> mode name -> tag_names to hide. Matching ignores
+# case. A tag_name is a parameter's name without the voice's parameter prefix.
 ModeRules = Mapping[str, Mapping[str, Sequence[str]]]
 
 # Optional leading Ableton Live track-number prefix: typing ``#`` at the start
@@ -173,7 +174,7 @@ def read_mode_name(parameter: Any) -> str | None:
 
 
 def _apply_mode_rules(
-    labelled: list[tuple[Any, str]], mode_rules: ModeRules, track_name: str
+    named: list[tuple[Any, str]], mode_rules: ModeRules, track_name: str
 ) -> tuple[list[tuple[Any, str]], list[Any], list[str]]:
     """Remove mode parameters and the parameters hidden by their current mode.
 
@@ -182,19 +183,21 @@ def _apply_mode_rules(
     problems: list[str] = []
     mode_parameters: list[Any] = []
     hidden: set[str] = set()
-    mode_labels = {label.casefold(): rules for label, rules in mode_rules.items()}
+    rules_by_name = {
+        tag_name.casefold(): rules for tag_name, rules in mode_rules.items()
+    }
 
     kept: list[tuple[Any, str]] = []
-    for parameter, label in labelled:
-        rules = mode_labels.get(label.casefold())
+    for parameter, tag_name in named:
+        rules = rules_by_name.get(tag_name.casefold())
         if rules is None:
-            kept.append((parameter, label))
+            kept.append((parameter, tag_name))
             continue
         mode_parameters.append(parameter)
         mode = read_mode_name(parameter)
         if mode is None:
             problems.append(
-                f"Could not read the setting of '{label}' for Voice Track "
+                f"Could not read the setting of '{tag_name}' for Voice Track "
                 f"'{track_name}'; showing every parameter"
             )
             continue
@@ -205,17 +208,17 @@ def _apply_mode_rules(
                 hidden.update(name.casefold() for name in names)
         if not matched:
             problems.append(
-                f"'{label}' is set to '{mode}', which OVERBRIDGE_MODES has no rule "
+                f"'{tag_name}' is set to '{mode}', which OVERBRIDGE_MODES has no rule "
                 f"for (it has {', '.join(repr(m) for m in rules)}); "
                 "showing every parameter"
             )
 
-    kept = [(p, label) for p, label in kept if label.casefold() not in hidden]
+    kept = [(p, name) for p, name in kept if name.casefold() not in hidden]
     return kept, mode_parameters, problems
 
 
 def _sort_by_order(
-    labelled: list[tuple[Any, str]], parameter_order: Sequence[str]
+    named: list[tuple[Any, str]], parameter_order: Sequence[str]
 ) -> list[tuple[Any, str]]:
     """Put parameters in the order of ``parameter_order`` (ignoring case).
 
@@ -225,7 +228,7 @@ def _sort_by_order(
     """
     position = {name.casefold(): i for i, name in enumerate(parameter_order)}
     return sorted(
-        labelled, key=lambda item: position.get(item[1].casefold(), len(position))
+        named, key=lambda item: position.get(item[1].casefold(), len(position))
     )
 
 
@@ -289,18 +292,18 @@ def collect_voice_candidates(
     available = [name for _, name in parameters]
 
     for candidate_prefix in prefixes:
-        labelled: list[tuple[Any, str]] = []
+        named: list[tuple[Any, str]] = []
         for parameter, name in parameters:
-            label = _strip_prefix(name, candidate_prefix)
-            if label is not None:
-                labelled.append((parameter, label))
-        if labelled:
+            tag_name = _strip_prefix(name, candidate_prefix)
+            if tag_name is not None:
+                named.append((parameter, tag_name))
+        if named:
             kept, mode_parameters, problems = _apply_mode_rules(
-                labelled, mode_rules or {}, track_name
+                named, mode_rules or {}, track_name
             )
             kept = _sort_by_order(kept, parameter_order)
             return VoiceMapping(
-                [(p, Tag(number=None, name=label)) for p, label in kept],
+                [(p, Tag(number=None, name=tag_name)) for p, tag_name in kept],
                 problems,
                 mode_parameters,
             )

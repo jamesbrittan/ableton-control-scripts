@@ -60,7 +60,7 @@ def _watched_tracks(selected_track: Any, main_track: Any) -> tuple[Any, ...]:
 def collect_watch_subscriptions(
     selected_track: Any,
     main_track: Any,
-    overbridge_host: Any = None,
+    host_track: Any = None,
     mode_parameters: Sequence[Any] = (),
 ) -> tuple[WatchSubscription, ...]:
     """Collect every dynamic listener needed for the current Selected and Main Tracks.
@@ -74,7 +74,7 @@ def collect_watch_subscriptions(
     Args:
         selected_track: Live's current ``song.view.selected_track`` (or None).
         main_track: Live's ``song.master_track`` (or None).
-        overbridge_host: the Overbridge Host Track (or None). Its ``name`` and
+        host_track: the Overbridge Host Track (or None). Its ``name`` and
             ``devices`` are watched so the E16 notices the plug-in being
             added, removed or the track renamed.
         mode_parameters: the Voice Track's Overbridge mode parameters. Their
@@ -106,11 +106,11 @@ def collect_watch_subscriptions(
 
     watched = _watched_tracks(selected_track, main_track)
     # ``==`` again, not ``in`` with ``is``: see _watched_tracks.
-    if is_valid_obj(overbridge_host) and not any(
-        overbridge_host == track for track in watched
+    if is_valid_obj(host_track) and not any(
+        host_track == track for track in watched
     ):
-        subscriptions.append(WatchSubscription(overbridge_host, EVENT_NAME))
-        subscriptions.append(WatchSubscription(overbridge_host, EVENT_DEVICES))
+        subscriptions.append(WatchSubscription(host_track, EVENT_NAME))
+        subscriptions.append(WatchSubscription(host_track, EVENT_DEVICES))
 
     for parameter in mode_parameters:
         if is_valid_obj(parameter):

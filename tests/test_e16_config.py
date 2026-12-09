@@ -165,6 +165,12 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1"})
         self.assertEqual(len(errors), 1)
 
+    def test_overbridge_voice_entries_are_trimmed(self):
+        # A stray space would stop the prefix matching any parameter name.
+        cfg, errors = validate_config({"OVERBRIDGE_VOICES": {" Kick ": " T1 "}})
+        self.assertEqual(errors, [])
+        self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1"})
+
     def test_invalid_scalar_settings_fall_back_to_defaults(self):
         bad_cases = [
             {"MIDI_CHANNEL": 0},
@@ -251,18 +257,10 @@ class EditedConfigTests(unittest.TestCase):
         self.assertEqual(cfg.short_names_dict(), {})
         self.assertEqual(len(errors), 1)
 
-    def test_default_short_names_include_overbridge_labels(self):
-        short_names = DEFAULT_CONFIG.short_names_dict()
-        self.assertEqual(short_names["Filter Frequency"], "Freq")
-        self.assertEqual(short_names["Filter Resonance"], "Res")
-        self.assertEqual(short_names["Filter Env. Depth"], "Fdep")
-        self.assertEqual(short_names["Filter Decay Time"], "Fdec")
-        self.assertEqual(short_names["Amp Attack Time"], "Attk")
-        self.assertEqual(short_names["Amp Decay Time"], "Dec")
-        self.assertEqual(short_names["Amp Hold Time"], "Hold")
-        self.assertEqual(short_names["Amp Sustain Level"], "Sust")
-        self.assertEqual(short_names["Amp Release Time"], "Rel")
-        self.assertEqual(short_names["LFO1 Depth"], "LFO")
+    def test_short_names_are_empty_by_default(self):
+        # The Syntakt table lives in the README so it can't relabel the
+        # parameters of unrelated plug-ins and Racks.
+        self.assertEqual(DEFAULT_CONFIG.short_names_dict(), {})
 
 
 class LogOnceCopyTests(unittest.TestCase):

@@ -188,10 +188,7 @@ def build_encoder_plan(
     )
 
     selected_candidates = (
-        []
-        if selected_is_main
-        else collect_tagged_candidates(selected_track, tag_prefix)
-        + list(extra_selected_candidates)
+        [] if selected_is_main else collect_tagged_candidates(selected_track, tag_prefix)
     )
     main_candidates = collect_tagged_candidates(main_track, tag_prefix)
 
@@ -205,6 +202,9 @@ def build_encoder_plan(
         main_candidates=[((param, tag.name), tag) for param, tag in main_candidates],
         selected_is_main=selected_is_main,
         tag_prefix=tag_prefix,
+        selected_extra_candidates=[
+            ((param, tag.name), tag) for param, tag in extra_selected_candidates
+        ],
     )
 
     parameters: dict[int, Any] = {}

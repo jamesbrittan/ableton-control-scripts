@@ -47,18 +47,9 @@ TAG_PREFIX = "!"
 
 # Optional Short-name Table: maps full parameter names (matched case-insensitively)
 # to hand-picked 4-character Labels, taking priority over automatic abbreviation.
-SHORT_NAMES: dict[str, str] = {
-    "Filter Frequency": "Freq",
-    "Filter Resonance": "Res",
-    "Filter Env. Depth": "Fdep",
-    "Filter Decay Time": "Fdec",
-    "Amp Attack Time": "Attk",
-    "Amp Decay Time": "Dec",
-    "Amp Hold Time": "Hold",
-    "Amp Sustain Level": "Sust",
-    "Amp Release Time": "Rel",
-    "LFO1 Depth": "LFO",
-}
+# Empty by default. The README lists a ready-made table for Syntakt Overbridge
+# parameters that you can copy in.
+SHORT_NAMES: dict[str, str] = {}
 
 # Overbridge (Elektron Syntakt) support. The Overbridge plug-in lives on the track
 # named OVERBRIDGE_HOST_TRACK_NAME. A track whose name starts with
@@ -129,18 +120,7 @@ class E16Config:
         {"source": SOURCE_SELECTED_SENDS, "encoders": tuple(range(13, 17))},
     )
     tag_prefix: str = "!"
-    short_names: tuple[tuple[str, str], ...] = (
-        ("Filter Frequency", "Freq"),
-        ("Filter Resonance", "Res"),
-        ("Filter Env. Depth", "Fdep"),
-        ("Filter Decay Time", "Fdec"),
-        ("Amp Attack Time", "Attk"),
-        ("Amp Decay Time", "Dec"),
-        ("Amp Hold Time", "Hold"),
-        ("Amp Sustain Level", "Sust"),
-        ("Amp Release Time", "Rel"),
-        ("LFO1 Depth", "LFO"),
-    )
+    short_names: tuple[tuple[str, str], ...] = ()
     overbridge_host_track_name: str = "Overbridge"
     overbridge_voice_track_prefix: str = "ST "
     overbridge_voices: tuple[tuple[str, str], ...] = ()
@@ -421,7 +401,9 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
     else:
         for key, value in voices_raw.items():
             if isinstance(key, str) and isinstance(value, str) and value.strip():
-                overbridge_voices.append((key, value))
+                # Store the trimmed text: a stray space (" T1" or "T1 ") would
+                # otherwise stop the prefix ever matching a parameter name.
+                overbridge_voices.append((key.strip(), value.strip()))
             else:
                 errors.append(
                     f"OVERBRIDGE_VOICES entry {_show(key)}: {_show(value)} must be "
