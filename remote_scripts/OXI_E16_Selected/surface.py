@@ -2,14 +2,12 @@
 
 Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Creates 16 absolute CC encoders with
-Live-native parameter mapping and feedback, watches Live's Song, Selected Track
-
-and Main Track via  ``StructureWatcher``, sends OLED Labels, Title and optional
-
-14-bit Values over  SysEx via ``E16Display``, and responds to incoming ``04``
-Hello
-messages with a  full refresh and resend
- .
+Live-native parameter mapping and feedback, optional raw push CC elements for
+direct track jumps, watches Live's Song, Selected Track and Main Track via
+``StructureWatcher``, sends OLED Labels, Title and optional 14-bit Values over
+SysEx via ``E16Display``, responds to incoming ``04`` Hello messages with a
+full refresh and resend, and honours in-process E16 pin handoffs from
+``Faderfox_MX12_Mixer`` (Grey 12 + Green).
 """
 
 import traceback
@@ -21,11 +19,20 @@ from ableton.v2.control_surface.elements import EncoderElement, SysexElement
 
 from .config import DEFAULT_CONFIG, load_config
 from .display import E16Display
+from .e16_pin import (
+    PinController,
+    current_generation,
+    read_handoff,
+    request_follow,
+    set_e16_active,
+    set_e16_pinned,
+)
 from .log_once import OnceLogger
 from .mapping import (
     apply_encoder_plan,
     build_encoder_plan,
     read_items,
+    resolve_push_target_track,
     resolve_return_mirror_track,
 )
 from .overbridge import collect_voice_candidates, find_host_track
@@ -43,11 +50,13 @@ class OXIE16SelectedSurface(SimpleControlSurface):
         self._log = OnceLogger(self._c_instance.log_message)
         self._config = DEFAULT_CONFIG
         self._encoders: dict[int, EncoderElement] = {}
+        self._push_elements: list[EncoderElement] = []
         self._sysex_element: SysexElement | None = None
         self._display: E16Display | None = None
         self._refresh_task = None
         self._force_resend = False
         self._watcher: StructureWatcher | None = None
+        self._pin_controller = PinController()
 
         try:
             config, errors = load_config()
@@ -55,11 +64,16 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             for error in errors:
                 self._log(f"Invalid config: {error}")
 
+            # Ignore any stale pin state left before this surface started.
+            self._pin_controller.reset(current_generation())
+            set_e16_active(True)
+
             # Control elements and listeners must be created inside
             # component_guard() so SimpleControlSurface registers each control
             # and batches MIDI map rebuilds (docs/adr/0002).
             with self.component_guard():
                 self._create_encoders()
+                self._create_push_elements()
                 self._display = E16Display(
                     send_midi=self._send_midi,
                     short_names=self._config.short_names_dict(),
@@ -100,6 +114,37 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 is_feedback_enabled=True,
                 name=f"E16_Encoder_{encoder_num}",
             )
+
+    def _create_push_elements(self) -> None:
+        """Create unmapped raw CC elements for configured E16 encoder pushes.
+
+        Uses ``EncoderElement(..., is_feedback_enabled=False)`` rather than
+        ``ButtonElement`` so Live forwards raw push CCs without sending LED
+        reset messages back to the E16 (docs/adr/0002).
+        """
+        if not self._config.encoder_push_ccs:
+            return
+        targets = self._config.encoder_push_targets_dict()
+        channel = self._config.midi_channel_index
+        elements: list[EncoderElement] = []
+        encoder_nums: list[int] = []
+        for encoder_num, cc in enumerate(self._config.encoder_push_ccs, start=1):
+            if encoder_num not in targets:
+                continue
+            element = EncoderElement(
+                MIDI_CC_TYPE,
+                channel,
+                cc,
+                Live.MidiMap.MapMode.absolute,
+                is_feedback_enabled=False,
+                name=f"E16_Push_{encoder_num}",
+            )
+            elements.append(element)
+            encoder_nums.append(encoder_num)
+        self._push_elements = elements
+        # Passing identifiers= delivers the 1-based encoder number to
+        # _on_push_cc_value(value, encoder_num).
+        self._on_push_cc_value.replace_subjects(elements, identifiers=encoder_nums)
 
     def _create_sysex_element(self) -> None:
         """Create the incoming SysEx listener for our manufacturer ID.
@@ -154,14 +199,56 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             except Exception as exc:  # Never raise into Live.
                 self._log(f"Could not schedule refresh: {exc}")
 
+    def update_display(self) -> None:
+        """Poll the E16 pin bridge so unshifted re-selects wake up the E16."""
+        try:
+            if self._pin_controller.needs_sync(current_generation()):
+                # Scheduling before super().update_display() runs refresh() on
+                # this very tick without waiting an extra ~0.1 s.
+                self.schedule_refresh()
+        except Exception:  # Never raise into Live.
+            self._log(
+                f"Unexpected error checking pin handoff:\n{traceback.format_exc()}"
+            )
+        super().update_display()
+
     def refresh_state(self) -> None:
         """Re-sync mappings, listeners and SysEx on Set load or MIDI port change."""
         try:
+            self._pin_controller.reset(current_generation())
+            set_e16_pinned(False)
             super().refresh_state()
             self.schedule_refresh(force_resend=True)
         except Exception:  # Never raise into Live.
             self._log(
                 f"Unexpected error during refresh_state:\n{traceback.format_exc()}"
+            )
+
+    @listens_group("value")
+    def _on_push_cc_value(self, value: int, encoder_num: int) -> None:
+        """Jump Live's Selected Track when an E16 encoder is pushed."""
+        if value <= 0:
+            return
+        try:
+            target = self._config.encoder_push_targets_dict().get(encoder_num)
+            tracks = read_items(self.song, "tracks")
+            main_track = self.song.master_track
+            track = resolve_push_target_track(target, tracks, main_track)
+            if track is None or not liveobj_valid(track):
+                return
+            if not liveobj_valid(self.song.view):
+                return
+            # Pushing an E16 jump button explicitly brings the E16 into line
+            # with the chosen track even if it was pinned via MX12 Grey 12.
+            was_pinned = self._pin_controller.is_pinned
+            request_follow()
+            self.song.view.selected_track = track
+            if was_pinned:
+                self.schedule_refresh()
+        except Exception:  # Never raise into Live.
+            self._log(
+                f"Unexpected error handling E16 push {encoder_num}:\n"
+                f"{traceback.format_exc()}"
             )
 
     @listens("value")
@@ -214,16 +301,29 @@ class OXIE16SelectedSurface(SimpleControlSurface):
             tracks = read_items(self.song, "tracks")
             return_tracks = read_items(self.song, "return_tracks")
 
-            # When a Return Track is selected and RETURN_TRACK_MIRROR_TRACK
+            # Honour MX12 Grey 12 + Green pin handoffs so the E16 can stay on
+            # its current track while Live and Push move elsewhere.
+            effective_track, is_pinned = self._pin_controller.resolve(
+                selected_track,
+                tracks=tracks,
+                return_tracks=return_tracks,
+                main_track=main_track,
+                handoff=read_handoff(),
+            )
+            set_e16_pinned(is_pinned)
+
+            # When a Return Track is active and RETURN_TRACK_MIRROR_TRACK
             # matches a track (default "FX Bus"), mirror that track's controls
             # onto the E16 while keeping the Return Track's name as the Title.
             mirror_track = resolve_return_mirror_track(
-                selected_track,
+                effective_track,
                 return_tracks,
                 tracks,
                 self._config.return_track_mirror_track,
             )
-            control_track = mirror_track if mirror_track is not None else selected_track
+            control_track = (
+                mirror_track if mirror_track is not None else effective_track
+            )
 
             host_track = find_host_track(
                 tracks,
@@ -242,7 +342,7 @@ class OXIE16SelectedSurface(SimpleControlSurface):
 
             if self._watcher is not None:
                 self._watcher.rebuild(
-                    selected_track,
+                    effective_track,
                     main_track,
                     host_track,
                     voice_mapping.mode_parameters,
@@ -272,13 +372,16 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                 self._log(problem)
 
             if self._display is not None:
-                self._display.refresh(plan, selected_track, force=force)
+                self._display.refresh(
+                    plan, effective_track, force=force, pinned=is_pinned
+                )
         except Exception:  # Never raise into Live.
             self._log(f"Unexpected error during refresh:\n{traceback.format_exc()}")
 
     def disconnect(self) -> None:
         """Release all mapped parameters cleanly before Live unloads the script."""
         try:
+            set_e16_active(False)
             if self._refresh_task is not None:
                 try:
                     self._refresh_task.kill()

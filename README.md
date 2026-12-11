@@ -4,8 +4,8 @@ Vibe coded, not serious work. Expect mistakes.
 
 Two Ableton Live 12 Remote Scripts (plus a companion Lua script for the OXI E16) designed to work alongside an Ableton Push 3 in a fixed 12-Column Live Set:
 
-- **`Faderfox_MX12_Mixer`** gives global mixer control across the first 11 Top-level Tracks and the Main Track, with hardware-truth Pick-up, Mute Row and Select Row LED feedback, and Hardware Recall.
-- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
+- **`Faderfox_MX12_Mixer`** gives global mixer control across the first 11 Top-level Tracks and the Main Track, with hardware-truth Pick-up, Mute Row and Select Row LED feedback, Grey 12 Shift-select (pinning the E16), and Hardware Recall.
+- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx and optional encoder push track jumps. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
 
 See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide and the codebase.
 
@@ -21,6 +21,12 @@ See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide 
 | 9–12 | `main_tagged` | Main Track encoders in `MAIN_GLOBAL_ENCODERS` (default 1–4) | Mirrors Main Track's Row 1 (encoders 1–4) onto encoders 9–12 on normal tracks; expands to encoders 1–16 on the Main Track; omitted on `FULL_LAYOUT_TRACKS` and mirrored Return Tracks |
 | 13–16 | `selected_sends` | Sends A–D of the Selected Track | Blank where a return track does not exist; omitted on the Main Track, `FULL_LAYOUT_TRACKS` and mirrored Return Tracks |
 
+**Encoder pushes (optional direct track jumps):** Pushing any E16 encoder jumps Live's Selected Track regardless of which track is currently focused (and unpins the E16 if it was pinned via MX12 Grey 12):
+
+- **Encoders 1–14:** Jump to Top-level Tracks 1–14 (excluding group children, matching MX12 Column order)
+- **Encoder 15:** Jump to `FX Bus`
+- **Encoder 16:** Jump to the Main Track
+
 ### Default Faderfox MX12 layout
 
 Columns 1–11 always follow the first 11 **Top-level Tracks** in Live's Set order (Group Tracks count as one Column; child tracks inside a group are never Columns, whether folded or unfolded). Column 12 is always the **Main Track**.
@@ -30,12 +36,12 @@ Columns 1–11 always follow the first 11 **Top-level Tracks** in Live's Set ord
 | Top pots | Send A (CC 1–11) | Unclaimed (CC 12) | Pick-up mode; no feedback sent back to pots |
 | Bottom pots | Send B (CC 13–23) | Unclaimed (CC 24) | Pick-up mode; no feedback sent back to pots |
 | Faders | Track volume (CC 25–35) | Main volume (CC 36) | Pick-up mode; no feedback sent back to faders |
-| Grey buttons (Mute Row) | Toggle track mute (CC 37–47) | Unclaimed (CC 48) | LED on when unmuted, off when muted |
-| Green buttons (Select Row) | Select track (CC 49–59) | Select Main Track (CC 60) | Radio LEDs; all off when Selected Track is outside Columns 1–12 |
+| Grey buttons (Mute Row) | Toggle track mute (CC 37–47) | Shift / E16 Pin (CC 48) | Columns 1–11: LED on when unmuted, off when muted; Grey 12: hold + press a Green button to select in Live/Push without moving the E16 (LED stays lit while E16 is pinned; E16 Title shows `*Track`) |
+| Green buttons (Select Row) | Select track (CC 49–59) | Select Main Track (CC 60) | Radio LEDs; all off when Selected Track is outside Columns 1–12; pressing without Grey 12 brings a pinned E16 back in line |
 | Encoder turn | — | Unclaimed (CC 61) | Free for Live's MIDI Map mode |
 | Encoder push | — | Hardware Recall (CC 62) | Double press within 0.4 s recalls known Hardware Positions |
 
-CC 12, 24, 48 and 61 are deliberately unclaimed so they remain free for Live's own MIDI Map mode.
+CC 12, 24 and 61 are deliberately unclaimed so they remain free for Live's own MIDI Map mode. Set `SHIFT_BUTTON_CC = None` in `Faderfox_MX12_Mixer/config.py` to leave CC 48 unclaimed as well.
 
 ---
 
@@ -117,7 +123,7 @@ Select **Setup 2** on the Faderfox MX12 and configure it on **MIDI channel 2** a
 | Top pots 1–12 | 2 | 1–12 (1–11 used; 12 free) | **jump** (`JUmp`) | 0–127 |
 | Bottom pots 1–12 | 2 | 13–24 (13–23 used; 24 free) | **jump** (`JUmp`) | 0–127 |
 | Faders 1–12 | 2 | 25–36 | **jump** (`JUmp`) | 0–127 |
-| Grey buttons 1–12 (Mute Row) | 2 | 37–48 (37–47 used; 48 free) | Momentary (`btn`) | 127 on press, 0 on release; LED mode **EHt** |
+| Grey buttons 1–12 (Mute Row + Shift) | 2 | 37–48 (37–47 Mute; 48 Shift / E16 Pin) | Momentary (`btn`) | 127 on press, 0 on release; LED mode **EHt** |
 | Green buttons 1–12 (Select Row) | 2 | 49–60 | Momentary (`btn`) | 127 on press, 0 on release; LED mode **EHt** |
 | Encoder turn | 2 | 61 (unclaimed) | Any | Free for Live MIDI Map |
 | Encoder push | 2 | 62 | Momentary (`btn`) | 127 on press, 0 on release |
@@ -147,12 +153,17 @@ Faderfox's own quick-start guide recommends putting faders and pots in *snap* mo
 
 Set up a scene for Ableton Live in the **OXI App**:
 
-1. On **Page 1**, configure encoders **1–16** as:
+1. On **Page 1**, configure encoders **1–16** (turn) as:
    - Type: **CC Abs**
    - MIDI channel: **1**
    - CC numbers: **1–16** (encoder 1 → CC 1, …, encoder 16 → CC 16)
    - Range: **0–127**
-2. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
+2. *(Optional, for encoder push track jumps)* On **Page 1**, configure each encoder's **Push Action** as:
+   - Type: **CC**
+   - MIDI channel: **1** (Same as Page)
+   - CC numbers: **17–32** (encoder 1 push → CC 17, …, encoder 16 push → CC 32)
+   - Mode: **Press Only** (`P.Val = 127`) or **Press & Release** (`127` / `0`)
+3. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
 
 ---
 
@@ -223,7 +234,8 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | `FADER_CCS` | `tuple(range(25, 37))` (CC 25–36) | Fader CCs for Columns 1–11 volume and Column 12 Main volume |
 | `SEND_A_CCS` | `tuple(range(1, 12))` (CC 1–11) | Top pot CCs for Columns 1–11 Send A (CC 12 unclaimed) |
 | `SEND_B_CCS` | `tuple(range(13, 24))` (CC 13–23) | Bottom pot CCs for Columns 1–11 Send B (CC 24 unclaimed) |
-| `MUTE_BUTTON_CCS` | `tuple(range(37, 48))` (CC 37–47) | Mute Row button CCs for Columns 1–11 (CC 48 unclaimed) |
+| `MUTE_BUTTON_CCS` | `tuple(range(37, 48))` (CC 37–47) | Mute Row button CCs for Columns 1–11 |
+| `SHIFT_BUTTON_CC` | `48` | Grey 12 CC used as momentary Shift modifier for Select Row (pins E16 while selecting in Live/Push); set `None` to leave CC 48 unclaimed |
 | `SELECT_BUTTON_CCS` | `tuple(range(49, 61))` (CC 49–60) | Select Row button CCs for Columns 1–11 and Column 12 Main Track |
 | `RECALL_PUSH_CC` | `62` | Encoder push CC for double-press Hardware Recall (CC 61 unclaimed) |
 | `PICKUP_MODE` | `"pickup"` | `"pickup"` (wait to cross Live's value) or `"jump"` (apply straight away) |
@@ -237,6 +249,8 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | --- | --- | --- |
 | `MIDI_CHANNEL` | `1` | MIDI channel (1–16) as shown on the E16 |
 | `ENCODER_CCS` | `tuple(range(1, 17))` (CC 1–16) | Absolute CC numbers for E16 encoders 1–16 |
+| `ENCODER_PUSH_CCS` | `tuple(range(17, 33))` (CC 17–32) | Push Action CC numbers for E16 encoders 1–16 (must not overlap `ENCODER_CCS`; set `()` to disable encoder push jumps) |
+| `ENCODER_PUSH_TARGETS` | `{1: 1, …, 14: 14, 15: "FX Bus", 16: "main"}` | Direct track-jump target per encoder push: positive int for Top-level Track `N`, `"main"` for Main Track, or a track name (case-insensitive, ignoring `#`/number prefix) |
 | `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout on normal tracks; each encoder 1–16 may appear in at most one section |
 | `MAIN_SELECTED_SECTIONS` | `main_tagged` (1–16) | Encoder Section layout used when the Main Track itself is selected |
 | `MAIN_GLOBAL_ENCODERS` | `(1, 2, 3, 4)` | Main Track encoder slots (1–16, from `MAIN_SELECTED_SECTIONS`) mirrored onto normal tracks' `main_tagged` section (encoders 9–12) |
@@ -299,7 +313,7 @@ To reset a script's state or reconnect its MIDI listeners without restarting Liv
 
 Confirmed on Ableton Live 12.4 (macOS) with a Faderfox MX12 and an OXI E16 (tracked in issue `#18` / T17):
 
-- **MX12 button rows:** Grey row is the top row (Mute Row, CC 37–47), green row is the bottom row (Select Row, CC 49–60); both require `btn` + `EHt` in MX12 Setup 2.
+- **MX12 button rows:** Grey row is the top row (Mute Row, CC 37–47; Grey 12 Shift / E16 Pin, CC 48), green row is the bottom row (Select Row, CC 49–60); both require `btn` + `EHt` in MX12 Setup 2.
 - **MX12 snapshot & recall:** `shift + green 12` populates all 34 Hardware Positions; double-pressing the MX12 encoder push (CC 62) recalls them reliably.
 - **E16 plain CC + Lua labels:** One E16 scene cleanly mixes plain CC encoders (Live-native CC LED ring feedback) with the label-only [`lua/e16_live.e16script`](lua/e16_live.e16script) script, with no minifier warning in the OXI App.
 - **E16 USB ports & blanking:** macOS exposes `OXI E16 (Port 1)` through `Port 3`; Live uses `OXI E16 (Port 1)`, `USB_OUT = 3` in Lua reaches Live cleanly, and `slots.update(i, "")` blanks OLED slots with no default abbreviations.
@@ -328,8 +342,8 @@ luac -p lua/e16_live.e16script
 
 | Path | Contents |
 | --- | --- |
-| `remote_scripts/Faderfox_MX12_Mixer/` | MX12 Remote Script (Columns 1–12, Pick-up, Mute/Select Rows, Hardware Recall) |
-| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Overbridge Voice Track parameters) |
+| `remote_scripts/Faderfox_MX12_Mixer/` | MX12 Remote Script (Columns 1–12, Pick-up, Mute/Select Rows, Grey 12 Shift / E16 Pin, Hardware Recall) |
+| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Encoder Push track jumps, Overbridge Voice Track parameters) |
 | `lua/e16_live.e16script` | Companion OXI E16 Lua scene script (Labels, Title, page cleanup, `04` Hello) |
 | `tests/` | `unittest` suite for all pure Python modules |
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology used across code and docs |

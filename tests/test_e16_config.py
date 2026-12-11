@@ -28,6 +28,11 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(cfg.midi_channel, 1)
         self.assertEqual(cfg.midi_channel_index, 0)
         self.assertEqual(cfg.encoder_ccs, tuple(range(1, 17)))
+        self.assertEqual(cfg.encoder_push_ccs, tuple(range(17, 33)))
+        self.assertEqual(
+            cfg.encoder_push_targets_dict(),
+            {**{i: i for i in range(1, 15)}, 15: "FX Bus", 16: "main"},
+        )
         self.assertEqual(
             cfg.main_selected_sections,
             ({"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(1, 17))},),
@@ -44,6 +49,8 @@ class E16ConfigValidationTests(unittest.TestCase):
             {
                 "MIDI_CHANNEL": 3,
                 "ENCODER_CCS": tuple(range(20, 36)),
+                "ENCODER_PUSH_CCS": tuple(range(40, 56)),
+                "ENCODER_PUSH_TARGETS": {1: 1, 15: " FX Bus ", 16: "main"},
                 "SECTIONS": [
                     {"source": SOURCE_SELECTED_TAGGED, "encoders": range(1, 13)},
                     {"source": SOURCE_SELECTED_SENDS, "encoders": range(13, 17)},
@@ -63,6 +70,11 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(cfg.midi_channel, 3)
         self.assertEqual(cfg.midi_channel_index, 2)
+        self.assertEqual(cfg.encoder_ccs, tuple(range(20, 36)))
+        self.assertEqual(cfg.encoder_push_ccs, tuple(range(40, 56)))
+        self.assertEqual(
+            cfg.encoder_push_targets_dict(), {1: 1, 15: "FX Bus", 16: "main"}
+        )
         self.assertEqual(
             cfg.main_selected_sections,
             ({"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(1, 13))},),
@@ -73,6 +85,78 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(cfg.tag_prefix, "E16")
         self.assertEqual(cfg.short_names_dict(), {"Filter Cutoff": "Cut"})
         self.assertTrue(cfg.send_sysex_values)
+
+    def test_encoder_push_ccs_can_be_empty_and_collisions_reset_both_groups(self):
+        cfg, errors = validate_config(
+            {
+                "ENCODER_CCS": tuple(range(17, 33)),
+                "ENCODER_PUSH_CCS": (),
+            }
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(cfg.encoder_ccs, tuple(range(17, 33)))
+        self.assertEqual(cfg.encoder_push_ccs, ())
+
+        # Overlap between ENCODER_CCS and ENCODER_PUSH_CCS resets both CC groups.
+        cfg, errors = validate_config(
+            {
+                "ENCODER_CCS": tuple(range(1, 17)),
+                "ENCODER_PUSH_CCS": tuple(range(16, 32)),
+            }
+        )
+        self.assertEqual(cfg.encoder_ccs, DEFAULT_CONFIG.encoder_ccs)
+        self.assertEqual(cfg.encoder_push_ccs, DEFAULT_CONFIG.encoder_push_ccs)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("share a CC number", errors[0])
+
+    def test_invalid_encoder_push_ccs_falls_back(self):
+        for bad in (
+            tuple(range(17, 32)),  # only 15 CCs
+            (17,) * 16,  # duplicates
+            tuple(range(120, 136)),  # out of 0-127 range
+            "17-32",
+            None,
+        ):
+            with self.subTest(bad=bad):
+                cfg, errors = validate_config({"ENCODER_PUSH_CCS": bad})
+                self.assertEqual(cfg, DEFAULT_CONFIG)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("ENCODER_PUSH_CCS", errors[0])
+
+    def test_encoder_push_targets_validation_and_entry_dropping(self):
+        cfg, errors = validate_config({"ENCODER_PUSH_TARGETS": {}})
+        self.assertEqual((cfg.encoder_push_targets_dict(), errors), ({}, []))
+
+        cfg, errors = validate_config({"ENCODER_PUSH_TARGETS": ["not", "a", "dict"]})
+        self.assertEqual(cfg, DEFAULT_CONFIG)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("ENCODER_PUSH_TARGETS", errors[0])
+
+        # bool key (True == 1 in Python dicts, so test without key 1 present).
+        cfg, errors = validate_config({"ENCODER_PUSH_TARGETS": {True: 3}})
+        self.assertEqual(cfg.encoder_push_targets_dict(), {})
+        self.assertEqual(len(errors), 1)
+
+        cfg, errors = validate_config(
+            {
+                "ENCODER_PUSH_TARGETS": {
+                    1: 1,
+                    15: " FX Bus ",
+                    16: "main",
+                    0: 1,  # bad key (< 1)
+                    17: 2,  # bad key (> 16)
+                    2: 0,  # bad target (< 1)
+                    3: -1,  # bad target (< 1)
+                    4: True,  # bad target (bool)
+                    5: "   ",  # bad target (blank)
+                    6: None,  # bad target (None)
+                }
+            }
+        )
+        self.assertEqual(
+            cfg.encoder_push_targets_dict(), {1: 1, 15: "FX Bus", 16: "main"}
+        )
+        self.assertEqual(len(errors), 7)
 
     def test_return_track_mirror_track_can_be_empty_and_non_string_falls_back(self):
         cfg, errors = validate_config({"RETURN_TRACK_MIRROR_TRACK": ""})
@@ -239,6 +323,9 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"MIDI_CHANNEL": True},
             {"ENCODER_CCS": tuple(range(1, 16))},  # only 15 CCs
             {"ENCODER_CCS": (1,) * 16},  # duplicates
+            {"ENCODER_PUSH_CCS": tuple(range(17, 32))},  # only 15 CCs
+            {"ENCODER_PUSH_CCS": (17,) * 16},  # duplicates
+            {"ENCODER_PUSH_TARGETS": ["not", "a", "dict"]},
             {"TAG_PREFIX": ""},
             {"SHORT_NAMES": ["not", "a", "dict"]},
             {"OVERBRIDGE_SHORT_NAMES": ["not", "a", "dict"]},
@@ -296,6 +383,16 @@ class EditedConfigTests(unittest.TestCase):
                 DEFAULT_CONFIG.short_names,
             ),
             "ENCODER_CCS": ("[1, 2, 3]", "encoder_ccs", tuple(range(1, 17))),
+            "ENCODER_PUSH_CCS": (
+                "[17, 18, 19]",
+                "encoder_push_ccs",
+                tuple(range(17, 33)),
+            ),
+            "ENCODER_PUSH_TARGETS": (
+                "['not', 'a', 'dict']",
+                "encoder_push_targets",
+                DEFAULT_CONFIG.encoder_push_targets,
+            ),
             "SYSEX_MANUFACTURER_ID": ("0x80", "sysex_manufacturer_id", 0x7D),
             "SECTIONS": (
                 '[{"source": "selected_tagged", "encoders": range(13, 10**6)}]',

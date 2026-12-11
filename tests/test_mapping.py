@@ -13,6 +13,7 @@ from OXI_E16_Selected.mapping import (  # noqa: E402
     apply_encoder_plan,
     build_encoder_plan,
     collect_tagged_candidates,
+    resolve_push_target_track,
     resolve_return_mirror_track,
 )
 from OXI_E16_Selected.tags import Tag  # noqa: E402
@@ -64,11 +65,13 @@ class _StubTrack:
         devices: tuple[_StubDevice, ...] = (),
         sends: tuple[_StubParam, ...] | None = (),
         track_id: int | None = None,
+        is_grouped: bool = False,
     ):
         self.name = name
         self.devices = devices
         self.mixer_device = _StubMixer(sends or ()) if sends is not None else None
         self._track_id = track_id if track_id is not None else id(self)
+        self.is_grouped = is_grouped
 
     def __eq__(self, other: object) -> bool:
         if isinstance(other, _StubTrack):
@@ -653,9 +656,54 @@ class _UnreadableParam:
         raise RuntimeError("parameter was deleted")
 
 
+class _UnreadableTrack:
+    """A track Live deleted mid-refresh: reading is_grouped raises."""
+
+    @property
+    def is_grouped(self) -> bool:
+        raise RuntimeError("track was deleted")
+
+
 class _FailingEncoder(_StubEncoder):
     def connect_to(self, param) -> None:
         raise RuntimeError("connect failed")
+
+
+class PushTargetResolutionTests(unittest.TestCase):
+    def test_resolves_top_level_tracks_skipping_group_children_and_invalid(self):
+        t1 = _StubTrack("Drums")
+        child = _StubTrack("Kick", is_grouped=True)
+        t2 = _StubTrack("Bass")
+        t3 = _StubTrack("# FX Bus")
+        main = _StubTrack("Main")
+        tracks = (t1, child, _InvalidLiveObj(), _UnreadableTrack(), t2, t3)
+
+        self.assertIs(resolve_push_target_track(1, tracks, main), t1)
+        self.assertIs(resolve_push_target_track(2, tracks, main), t2)
+        self.assertIs(resolve_push_target_track(3, tracks, main), t3)
+        self.assertIsNone(resolve_push_target_track(4, tracks, main))
+
+    def test_resolves_named_track_and_main_track(self):
+        t1 = _StubTrack("Drums")
+        fx_bus = _StubTrack("# FX Bus")
+        main = _StubTrack("Main")
+        tracks = (t1, fx_bus)
+
+        self.assertIs(resolve_push_target_track("FX Bus", tracks, main), fx_bus)
+        self.assertIs(resolve_push_target_track(" fx bus ", tracks, main), fx_bus)
+        self.assertIs(resolve_push_target_track("main", tracks, main), main)
+        self.assertIs(resolve_push_target_track("MAIN", tracks, main), main)
+        self.assertIs(resolve_push_target_track(" main ", tracks, main), main)
+        self.assertIsNone(resolve_push_target_track("Missing", tracks, main))
+        self.assertIsNone(resolve_push_target_track("main", tracks, None))
+        self.assertIsNone(resolve_push_target_track("main", tracks, _InvalidLiveObj()))
+
+    def test_invalid_or_empty_targets_return_none(self):
+        tracks = (_StubTrack("Drums"),)
+        main = _StubTrack("Main")
+        for bad in (None, "", "   ", 0, -1, True, False):
+            with self.subTest(bad=bad):
+                self.assertIsNone(resolve_push_target_track(bad, tracks, main))
 
 
 class RobustnessTests(unittest.TestCase):

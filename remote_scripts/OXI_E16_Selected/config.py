@@ -21,6 +21,36 @@ MIDI_CHANNEL = 1
 # Python's range(1, 17) stops before 17, giving CCs 1 through 16 inclusive.
 ENCODER_CCS = tuple(range(1, 17))
 
+# Optional Push Action CC numbers for E16 encoders 1-16 (configured in the OXI
+# App on Page 1 as CC Push Actions, Press Only or Press & Release). Default is
+# CC 17-32 (encoder 1 push -> CC 17, ..., encoder 16 push -> CC 32). Set to ()
+# to disable encoder push track jumps.
+ENCODER_PUSH_CCS: tuple[int, ...] = tuple(range(17, 33))
+
+# Track jump targets for E16 encoder pushes (1-based encoder number -> target):
+# - int (>= 1): jump to that 1-based Top-level Track (excluding group children)
+# - "main": jump to the Main Track (case-insensitive)
+# - any other track name (e.g. "FX Bus"): jump to the first track matching that
+#   name (case-insensitive, ignoring any leading '#' track-number prefix)
+ENCODER_PUSH_TARGETS: dict[int, int | str] = {
+    1: 1,
+    2: 2,
+    3: 3,
+    4: 4,
+    5: 5,
+    6: 6,
+    7: 7,
+    8: 8,
+    9: 9,
+    10: 10,
+    11: 11,
+    12: 12,
+    13: 13,
+    14: 14,
+    15: "FX Bus",
+    16: "main",
+}
+
 # Supported Encoder Section sources, named once so every module uses the same
 # identifiers.
 SOURCE_SELECTED_TAGGED = "selected_tagged"
@@ -152,6 +182,25 @@ class E16Config:
 
     midi_channel: int = 1
     encoder_ccs: tuple[int, ...] = tuple(range(1, 17))
+    encoder_push_ccs: tuple[int, ...] = tuple(range(17, 33))
+    encoder_push_targets: tuple[tuple[int, int | str], ...] = (
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 4),
+        (5, 5),
+        (6, 6),
+        (7, 7),
+        (8, 8),
+        (9, 9),
+        (10, 10),
+        (11, 11),
+        (12, 12),
+        (13, 13),
+        (14, 14),
+        (15, "FX Bus"),
+        (16, "main"),
+    )
     sections: tuple[dict[str, Any], ...] = (
         {"source": SOURCE_SELECTED_TAGGED, "encoders": tuple(range(1, 9))},
         {"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(9, 13))},
@@ -211,6 +260,10 @@ class E16Config:
         """Return the 0-based MIDI channel (0-15) expected by Live's API."""
         return self.midi_channel - 1
 
+    def encoder_push_targets_dict(self) -> dict[int, int | str]:
+        """Return the encoder push jump targets as a plain dictionary."""
+        return dict(self.encoder_push_targets)
+
     def short_names_dict(self) -> dict[str, str]:
         """Return the Short-name Table as a plain dictionary."""
         return dict(self.short_names)
@@ -263,23 +316,60 @@ def _is_sequence(value: Any) -> bool:
     return isinstance(value, Sequence) and not isinstance(value, (str, bytes))
 
 
-def _validate_encoder_ccs(values: Any) -> str | None:
-    """Return an error message unless ``values`` is 16 unique CC numbers."""
+def _validate_encoder_ccs(
+    values: Any,
+    *,
+    setting_name: str = "ENCODER_CCS",
+    allow_empty: bool = False,
+) -> str | None:
+    """Return an error message unless ``values`` is 16 unique CC numbers (or empty)."""
     if not _is_sequence(values):
-        return f"ENCODER_CCS must be a sequence of {NUM_ENCODERS} CC numbers"
+        return f"{setting_name} must be a sequence of {NUM_ENCODERS} CC numbers"
+    if allow_empty and len(values) == 0:
+        return None
     if len(values) != NUM_ENCODERS:
-        return f"ENCODER_CCS must contain {NUM_ENCODERS} CC numbers (got {len(values)})"
+        return (
+            f"{setting_name} must contain {NUM_ENCODERS} CC numbers (got {len(values)})"
+        )
     for item in values:
         if not _is_midi_value(item):
             # _show() writes the value as Python would (e.g. '5' for text
             # versus 5 for a number), safely and kept short.
-            return (
-                f"ENCODER_CCS contains invalid CC value {_show(item)} (must be 0-127)"
-            )
+            return f"{setting_name} contains invalid CC value {_show(item)} (must be 0-127)"
     # A set keeps one copy of each number, so a shorter set means a duplicate.
     if len(set(values)) != len(values):
-        return "ENCODER_CCS contains duplicate CC numbers"
+        return f"{setting_name} contains duplicate CC numbers"
     return None
+
+
+def _validate_encoder_push_targets(
+    raw_targets: Any, errors: list[str]
+) -> tuple[tuple[int, int | str], ...] | None:
+    """Return cleaned ``ENCODER_PUSH_TARGETS`` entries, or ``None`` to use defaults."""
+    if not isinstance(raw_targets, Mapping):
+        errors.append(
+            "ENCODER_PUSH_TARGETS must be a dictionary mapping encoder 1-16 to "
+            "a track number or track name; using the factory default"
+        )
+        return None
+    cleaned: list[tuple[int, int | str]] = []
+    for encoder_num, target in raw_targets.items():
+        if not (_is_plain_int(encoder_num) and 1 <= encoder_num <= NUM_ENCODERS):
+            errors.append(
+                f"ENCODER_PUSH_TARGETS key {_show(encoder_num)} must be an encoder "
+                f"number 1-{NUM_ENCODERS}; ignoring it"
+            )
+            continue
+        if _is_plain_int(target) and target >= 1:
+            cleaned.append((encoder_num, target))
+        elif isinstance(target, str) and target.strip() != "":
+            cleaned.append((encoder_num, target.strip()))
+        else:
+            errors.append(
+                f"ENCODER_PUSH_TARGETS entry {encoder_num}: {_show(target)} must be "
+                "a positive track number or non-empty track name; ignoring it"
+            )
+    return tuple(cleaned)
 
 
 def _validate_main_global_encoders(values: Any) -> str | None:
@@ -497,6 +587,31 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         errors.append(f"{cc_error}; using the factory ENCODER_CCS")
         encoder_ccs = defaults.encoder_ccs
 
+    push_ccs_raw = raw.get("ENCODER_PUSH_CCS", defaults.encoder_push_ccs)
+    push_cc_error = _validate_encoder_ccs(
+        push_ccs_raw, setting_name="ENCODER_PUSH_CCS", allow_empty=True
+    )
+    if push_cc_error is None:
+        encoder_push_ccs = tuple(push_ccs_raw)
+    else:
+        errors.append(f"{push_cc_error}; using the factory ENCODER_PUSH_CCS")
+        encoder_push_ccs = defaults.encoder_push_ccs
+
+    if set(encoder_ccs) & set(encoder_push_ccs):
+        errors.append(
+            "ENCODER_CCS and ENCODER_PUSH_CCS share a CC number; "
+            "using the factory CC defaults"
+        )
+        encoder_ccs = defaults.encoder_ccs
+        encoder_push_ccs = defaults.encoder_push_ccs
+
+    encoder_push_targets = _validate_encoder_push_targets(
+        raw.get("ENCODER_PUSH_TARGETS", defaults.encoder_push_targets_dict()),
+        errors,
+    )
+    if encoder_push_targets is None:
+        encoder_push_targets = defaults.encoder_push_targets
+
     short_names_raw = raw.get("SHORT_NAMES", defaults.short_names_dict())
     if not isinstance(short_names_raw, Mapping):
         errors.append(
@@ -574,6 +689,8 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         E16Config(
             midi_channel=midi_channel,
             encoder_ccs=encoder_ccs,
+            encoder_push_ccs=encoder_push_ccs,
+            encoder_push_targets=encoder_push_targets,
             sections=sections,
             main_selected_sections=main_selected_sections,
             main_global_encoders=main_global_encoders,

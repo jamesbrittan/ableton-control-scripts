@@ -2,7 +2,8 @@
 
 Walks the Selected Track and Main Track to collect Tagged Parameters in Live's
 device/Rack/chain order, maps them onto Encoder Sections via ``tags.py``, adds
-Selected Track Sends A-D, and binds or blanks the 16 encoder elements.
+Selected Track Sends A-D, resolves encoder push track-jump targets, and binds
+or blanks the 16 encoder elements.
 
 This module intentionally imports only the Python standard library and local
 pure modules (never ``Live`` or ``ableton``) so it can be unit-tested with
@@ -22,6 +23,9 @@ from .tags import Tag, assign_sections, parse_tag
 # ``# FX Bus``, ``# Overbridge``, or ``4 ST T1 Kick``). Using ``[0-9]`` rather
 # than ``\d`` keeps matching to ASCII digits.
 _TRACK_NUMBER_PREFIX_RE = re.compile(r"^(?:#|[0-9]+)[ \t._-]*")
+
+# Special target name in ENCODER_PUSH_TARGETS selecting Live's Main Track.
+TARGET_MAIN = "main"
 
 # Full 16-encoder Selected Track layout used for tracks listed in
 # ``FULL_LAYOUT_TRACKS`` (for example ``"FX Bus"``).
@@ -127,6 +131,51 @@ def resolve_return_mirror_track(
     return find_track_by_name(tracks, mirror_track_name)
 
 
+def _is_plain_int(value: Any) -> bool:
+    """Return True for an int that is not a bool (bool subclasses int in Python)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_top_level_track(track: Any) -> bool:
+    """Return True when ``track`` is valid and not a child track inside a Group."""
+    if not is_valid_obj(track):
+        return False
+    try:
+        return not bool(getattr(track, "is_grouped", False))
+    except Exception:
+        return False
+
+
+def resolve_push_target_track(
+    target: int | str | None,
+    tracks: Sequence[Any],
+    main_track: Any,
+) -> Any | None:
+    """Resolve an ``ENCODER_PUSH_TARGETS`` entry to a Live Track, or ``None``.
+
+    - Positive int ``n``: the ``n``-th (1-based) Top-level Track in ``tracks``
+      (excluding group children, matching MX12 Column order).
+    - ``"main"`` (case-insensitive): ``main_track``.
+    - Any other non-empty text (for example ``"FX Bus"``): first track in
+      ``tracks`` matching that name (case-insensitive, ignoring ``#``/number
+      prefix).
+    """
+    if target is None:
+        return None
+    if isinstance(target, str):
+        cleaned = target.strip()
+        if not cleaned:
+            return None
+        if cleaned.casefold() == TARGET_MAIN:
+            return main_track if is_valid_obj(main_track) else None
+        return find_track_by_name(tracks, cleaned)
+    if _is_plain_int(target) and target >= 1:
+        top_level = [track for track in tracks if _is_top_level_track(track)]
+        index = target - 1
+        return top_level[index] if index < len(top_level) else None
+    return None
+
+
 def visible_rack_macros(rack: Any) -> Sequence[Any]:
     """Return the visible macro parameters of a Live Rack device.
 
@@ -140,11 +189,7 @@ def visible_rack_macros(rack: Any) -> Sequence[Any]:
         return ()
 
     visible_count = read_attr(rack, "visible_macro_count")
-    if (
-        isinstance(visible_count, int)
-        and not isinstance(visible_count, bool)
-        and visible_count >= 0
-    ):
+    if _is_plain_int(visible_count) and visible_count >= 0:
         # Slice from index 1 (skipping Device On) up to, not including,
         # 1 + visible_count: exactly the visible macros.
         return parameters[1 : 1 + visible_count]
