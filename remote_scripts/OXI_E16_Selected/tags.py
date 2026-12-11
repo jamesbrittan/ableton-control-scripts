@@ -154,13 +154,16 @@ def assign_sections(
     selected_is_main: bool,
     tag_prefix: str = "!",
     selected_extra_candidates: Iterable[tuple[Hashable, Tag]] = (),
+    main_selected_sections: Sequence[Mapping[str, Any]] | None = None,
+    main_global_encoders: Sequence[int] | None = None,
 ) -> tuple[dict[int, Hashable], list[str]]:
     """Assign Tagged Parameters to E16 encoders according to Encoder Sections.
 
     Args:
-        sections: Sequence of section dicts, each with ``"source"``
-            (``"selected_tagged"``, ``"main_tagged"``, or ``"selected_sends"``)
-            and ``"encoders"`` (an iterable of 1-based encoder numbers 1–16).
+        sections: Sequence of section dicts used when a normal track is
+            selected, each with ``"source"`` (``"selected_tagged"``,
+            ``"main_tagged"``, or ``"selected_sends"``) and ``"encoders"``
+            (an iterable of 1-based encoder numbers 1–16).
         selected_candidates: ``(key, Tag)`` pairs in walk order from the
             Selected Track. Ignored when ``selected_is_main`` is true.
         main_candidates: ``(key, Tag)`` pairs in walk order from the Main Track.
@@ -171,6 +174,15 @@ def assign_sections(
             that aren't Tagged Parameters. They take only the encoders left
             free after every Tagged Parameter. Ignored when
             ``selected_is_main`` is true.
+        main_selected_sections: Optional section list used for ``main_tagged``
+            when ``selected_is_main`` is true (defaults to ``sections`` when
+            omitted). When provided, Main Track tags are always resolved
+            against this layout, and normal tracks mirror ``main_global_encoders``
+            from it onto their ``main_tagged`` section.
+        main_global_encoders: Optional sequence of Main Track encoder numbers
+            (from ``main_selected_sections``) to mirror onto normal tracks'
+            ``main_tagged`` section (for example ``(1, 2, 3, 4)`` -> encoders
+            9–12). Defaults to the first N encoders of ``main_selected_sections``.
 
     Returns:
         A ``(assignments, warnings)`` pair where ``assignments`` maps 1-based
@@ -183,6 +195,52 @@ def assign_sections(
     selected_encoders = _collect_section_encoders(sections, "selected_tagged")
     main_encoders = _collect_section_encoders(sections, "main_tagged")
 
+    if main_selected_sections is not None:
+        main_selected_encoders = _collect_section_encoders(
+            main_selected_sections, "main_tagged"
+        )
+        if selected_is_main:
+            _assign_track_candidates(
+                main_candidates,
+                main_selected_encoders,
+                "Main Track",
+                tag_prefix,
+                assignments,
+                warnings,
+            )
+            return assignments, warnings
+
+        _assign_track_candidates(
+            selected_candidates,
+            selected_encoders,
+            "Selected Track",
+            tag_prefix,
+            assignments,
+            warnings,
+            selected_extra_candidates,
+        )
+        # Only map Main Track macros when the active layout includes a
+        # main_tagged section (full-layout tracks such as "FX Bus" omit it).
+        if main_encoders:
+            main_assignments: dict[int, Hashable] = {}
+            _assign_track_candidates(
+                main_candidates,
+                main_selected_encoders,
+                "Main Track",
+                tag_prefix,
+                main_assignments,
+                warnings,
+            )
+            source_slots = (
+                main_global_encoders
+                if main_global_encoders is not None
+                else main_selected_encoders[: len(main_encoders)]
+            )
+            for dest_encoder, source_encoder in zip(main_encoders, source_slots):
+                if source_encoder in main_assignments:
+                    assignments[dest_encoder] = main_assignments[source_encoder]
+        return assignments, warnings
+
     if not selected_is_main:
         _assign_track_candidates(
             selected_candidates,
@@ -193,14 +251,14 @@ def assign_sections(
             warnings,
             selected_extra_candidates,
         )
-
-    _assign_track_candidates(
-        main_candidates,
-        main_encoders,
-        "Main Track",
-        tag_prefix,
-        assignments,
-        warnings,
-    )
+    if main_encoders:
+        _assign_track_candidates(
+            main_candidates,
+            main_encoders,
+            "Main Track",
+            tag_prefix,
+            assignments,
+            warnings,
+        )
 
     return assignments, warnings

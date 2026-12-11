@@ -1,11 +1,14 @@
 """Pure collection of Live listener targets for OXI_E16_Selected.
 
-Walks the Selected Track and Main Track (reusing ``mapping.py``'s Rack walk) to
-decide which Live objects and properties need listeners on each rebuild:
+Walks the Selected Track, optional mirrored Return Track target (e.g. ``FX Bus``),
+and Main Track (reusing ``mapping.py``'s Rack walk) to decide which Live objects
+and properties need listeners on each rebuild:
 
 - Selected Track: ``name`` (for the Title) and ``devices``;
+- Mirrored track (when a Return Track mirrors another track): ``name`` and
+  ``devices`` (plus its Racks/chains/macros);
 - Main Track: ``devices`` (deduplicated when the Main Track is also selected);
-- every Rack on either track (including nested Racks): ``chains``,
+- every Rack on those tracks (including nested Racks): ``chains``,
   ``visible_macro_count``, and ``name`` on each visible macro;
 - every chain inside those Racks: ``devices``.
 
@@ -38,22 +41,16 @@ class WatchSubscription:
     event_name: str
 
 
-def _watched_tracks(selected_track: Any, main_track: Any) -> tuple[Any, ...]:
-    """Return the unique valid tracks to watch (Selected Track and Main Track)."""
+def _watched_tracks(
+    selected_track: Any, main_track: Any, mirror_track: Any = None
+) -> tuple[Any, ...]:
+    """Return the unique valid tracks to watch (Selected, mirrored, and Main)."""
     tracks: list[Any] = []
-    if is_valid_obj(selected_track):
-        tracks.append(selected_track)
-
     # Use ``==`` rather than ``is`` because Live's Boost.Python API can return
     # distinct Python wrapper objects referring to the same underlying Track.
-    same_as_selected = (
-        is_valid_obj(selected_track)
-        and is_valid_obj(main_track)
-        and selected_track == main_track
-    )
-    if is_valid_obj(main_track) and not same_as_selected:
-        tracks.append(main_track)
-
+    for candidate in (selected_track, mirror_track, main_track):
+        if is_valid_obj(candidate) and not any(candidate == seen for seen in tracks):
+            tracks.append(candidate)
     return tuple(tracks)
 
 
@@ -62,10 +59,11 @@ def collect_watch_subscriptions(
     main_track: Any,
     host_track: Any = None,
     mode_parameters: Sequence[Any] = (),
+    mirror_track: Any = None,
 ) -> tuple[WatchSubscription, ...]:
     """Collect every dynamic listener needed for the current Selected and Main Tracks.
 
-    Walks both tracks using the same Rack-traversal rules as ``mapping.py``, so
+    Walks those tracks using the same Rack-traversal rules as ``mapping.py``, so
     the watched tree always matches the devices and visible macros that can
     produce Tagged Parameters. Both tagged and untagged visible macros are
     watched so renaming any macro to add or remove the tag prefix triggers a
@@ -79,6 +77,9 @@ def collect_watch_subscriptions(
             added, removed or the track renamed.
         mode_parameters: the Voice Track's Overbridge mode parameters. Their
             ``value`` is watched so changing a mode re-maps the encoders.
+        mirror_track: optional track mirrored while a Return Track is selected
+            (for example ``FX Bus``). Its ``name``, ``devices`` and Racks are
+            watched so macro edits on it update the E16 live.
 
     Returns:
         An ordered tuple of :class:`WatchSubscription` entries. Missing or
@@ -90,7 +91,13 @@ def collect_watch_subscriptions(
         # Track rename updates the E16 Title (T12).
         subscriptions.append(WatchSubscription(selected_track, EVENT_NAME))
 
-    for track in _watched_tracks(selected_track, main_track):
+    if is_valid_obj(mirror_track) and not (
+        is_valid_obj(selected_track) and mirror_track == selected_track
+    ):
+        subscriptions.append(WatchSubscription(mirror_track, EVENT_NAME))
+
+    watched = _watched_tracks(selected_track, main_track, mirror_track)
+    for track in watched:
         subscriptions.append(WatchSubscription(track, EVENT_DEVICES))
         for rack in iter_racks(read_items(track, "devices")):
             subscriptions.append(WatchSubscription(rack, EVENT_CHAINS))
@@ -104,11 +111,8 @@ def collect_watch_subscriptions(
                 if is_valid_obj(macro):
                     subscriptions.append(WatchSubscription(macro, EVENT_NAME))
 
-    watched = _watched_tracks(selected_track, main_track)
     # ``==`` again, not ``in`` with ``is``: see _watched_tracks.
-    if is_valid_obj(host_track) and not any(
-        host_track == track for track in watched
-    ):
+    if is_valid_obj(host_track) and not any(host_track == track for track in watched):
         subscriptions.append(WatchSubscription(host_track, EVENT_NAME))
         subscriptions.append(WatchSubscription(host_track, EVENT_DEVICES))
 

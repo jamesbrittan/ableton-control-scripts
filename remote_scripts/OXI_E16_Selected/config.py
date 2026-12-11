@@ -31,15 +31,39 @@ VALID_SECTION_SOURCES = frozenset(
     (SOURCE_SELECTED_TAGGED, SOURCE_MAIN_TAGGED, SOURCE_SELECTED_SENDS)
 )
 
-# Encoder Section layout (1-based encoder numbers 1-16):
-# - 1-8:   Selected Track's Tagged Parameters (blank when Main Track selected)
-# - 9-12:  Main Track's Tagged Parameters (always shown, whatever is selected)
+# Encoder Section layout when any normal track is selected (1-based 1-16):
+# - 1-8:   Selected Track's Tagged Parameters (and Overbridge voice parameters)
+# - 9-12:  Main Track encoders listed in MAIN_GLOBAL_ENCODERS (default 1-4)
 # - 13-16: Selected Track's Sends A-D (blank where a return track doesn't exist)
 SECTIONS = [
     {"source": SOURCE_SELECTED_TAGGED, "encoders": range(1, 9)},
     {"source": SOURCE_MAIN_TAGGED, "encoders": range(9, 13)},
     {"source": SOURCE_SELECTED_SENDS, "encoders": range(13, 17)},
 ]
+
+# Encoder Section layout used when the Main Track itself is selected:
+# - 1-16: all 16 encoders render Main Track's Tagged Parameters in walk order
+#         (numbered tags !1-!16 pin to their encoder; unnumbered fill free slots).
+MAIN_SELECTED_SECTIONS = [
+    {"source": SOURCE_MAIN_TAGGED, "encoders": range(1, 17)},
+]
+
+# Which Main Track encoder slots (1-16, from MAIN_SELECTED_SECTIONS) are mirrored
+# onto normal tracks' main_tagged section (encoders 9-12 by default). With the
+# default (1, 2, 3, 4), Main Track's Row 1 appears on encoders 9-12 of every
+# normal track; set e.g. (1, 2, 5, 6) to mirror four other Main Track slots.
+MAIN_GLOBAL_ENCODERS: tuple[int, ...] = (1, 2, 3, 4)
+
+# Track names (matched case-insensitively, ignoring any leading '#' track-number
+# prefix) that use all 16 encoders for their own Tagged Parameters (no Main Track
+# macros or Sends A-D), matching the Main Track's 16-encoder layout.
+FULL_LAYOUT_TRACKS: tuple[str, ...] = ("FX Bus",)
+
+# Optional track name (matched case-insensitively, ignoring any leading '#'
+# track-number prefix) whose E16 controls are mirrored whenever any Return Track
+# (aux send track) is selected, keeping the Return Track's own name as the OLED
+# Title. Set to "" to disable mirroring.
+RETURN_TRACK_MIRROR_TRACK = "FX Bus"
 
 # Prefix that marks a Rack macro as a Tagged Parameter (for example "!HPF" or
 # "!5 Drive"). Untagged macros are left alone for Push.
@@ -94,10 +118,9 @@ OVERBRIDGE_PARAMETER_ORDER: tuple[str, ...] = (
 )
 # Mode-aware parameters. Overbridge keeps every parameter exposed whatever mode
 # a voice is in, so this says which to hide. Each key is a mode parameter (the
-# part of its name after the voice prefix, so "Amp Mode" for "T1 Amp Mode"). It
-# is never mapped itself. Under it, each mode setting lists the parameters (also
-# without the prefix) to hide while the voice is in that mode.
-# Overbridge exposes Amp Mode as a continuous 0.00-1.00 parameter rather than
+# name without the voice prefix) mapping each mode value to the parameters to
+# hide when that mode is active. Keys match Live's display text for the mode
+# value (case-insensitive): for Syntakt, T<n> Amp Mode is continuous rather than
 # a named dropdown: 0.00 is AHD and 1.00 is ADSR.
 OVERBRIDGE_MODES: dict[str, dict[str, tuple[str, ...]]] = {
     "Amp Mode": {
@@ -134,6 +157,12 @@ class E16Config:
         {"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(9, 13))},
         {"source": SOURCE_SELECTED_SENDS, "encoders": tuple(range(13, 17))},
     )
+    main_selected_sections: tuple[dict[str, Any], ...] = (
+        {"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(1, 17))},
+    )
+    main_global_encoders: tuple[int, ...] = (1, 2, 3, 4)
+    full_layout_tracks: tuple[str, ...] = ("FX Bus",)
+    return_track_mirror_track: str = "FX Bus"
     tag_prefix: str = "!"
     short_names: tuple[tuple[str, str], ...] = ()
     overbridge_host_track_name: str = "Overbridge"
@@ -163,7 +192,9 @@ class E16Config:
         "Amp Release Time",
         "LFO1 Depth",
     )
-    overbridge_modes: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...] = (
+    overbridge_modes: tuple[
+        tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...
+    ] = (
         (
             "Amp Mode",
             (
@@ -195,7 +226,8 @@ class E16Config:
     def overbridge_modes_dict(self) -> dict[str, dict[str, tuple[str, ...]]]:
         """Return the Overbridge mode rules as plain nested dictionaries."""
         return {
-            mode_parameter: dict(modes) for mode_parameter, modes in self.overbridge_modes
+            mode_parameter: dict(modes)
+            for mode_parameter, modes in self.overbridge_modes
         }
 
 
@@ -250,38 +282,71 @@ def _validate_encoder_ccs(values: Any) -> str | None:
     return None
 
 
-def _validate_sections(raw_sections: Any) -> str | None:
-    """Return the first problem with ``SECTIONS``, or ``None`` if it's valid.
+def _validate_main_global_encoders(values: Any) -> str | None:
+    """Return an error message unless ``values`` is up to 16 unique encoder numbers 1-16."""
+    if not _is_sequence(values) or len(values) > NUM_ENCODERS:
+        return f"MAIN_GLOBAL_ENCODERS must be a list of up to {NUM_ENCODERS} encoder numbers 1-{NUM_ENCODERS}"
+    for item in values:
+        if not (_is_plain_int(item) and 1 <= item <= NUM_ENCODERS):
+            return (
+                f"MAIN_GLOBAL_ENCODERS contains invalid encoder number {_show(item)} "
+                f"(must be 1-{NUM_ENCODERS})"
+            )
+    if len(set(values)) != len(values):
+        return "MAIN_GLOBAL_ENCODERS contains duplicate encoder numbers"
+    return None
+
+
+def _validate_sections(raw_sections: Any, setting_name: str = "SECTIONS") -> str | None:
+    """Return the first problem with a section list, or ``None`` if it's valid.
 
     Each section needs a known ``source`` and 1-16 encoder numbers, and each
     encoder may appear in only one section. Sizes are checked before looping,
     so a mistake such as ``range(13, 10**6)`` is rejected instantly.
     """
     if not _is_sequence(raw_sections) or len(raw_sections) > NUM_ENCODERS:
-        return "SECTIONS must be a list of section definitions"
+        return f"{setting_name} must be a list of section definitions"
 
     seen_encoders: set[int] = set()
     for idx, section in enumerate(raw_sections):
         if not isinstance(section, Mapping):
-            return f"SECTIONS[{idx}] must be a dictionary with 'source' and 'encoders'"
+            return f"{setting_name}[{idx}] must be a dictionary with 'source' and 'encoders'"
         source = section.get("source")
         # Check it's a string first: ``in`` on a frozenset hashes the value,
         # and an unhashable value such as a list would raise TypeError.
         if not (isinstance(source, str) and source in VALID_SECTION_SOURCES):
             return (
-                f"SECTIONS[{idx}] has unknown source {_show(source)} "
+                f"{setting_name}[{idx}] has unknown source {_show(source)} "
                 f"(expected one of {sorted(VALID_SECTION_SOURCES)})"
             )
         encoders = section.get("encoders")
         if not _is_sequence(encoders) or len(encoders) > NUM_ENCODERS:
-            return f"SECTIONS[{idx}] 'encoders' must be a list of up to 16 numbers 1-16"
+            return f"{setting_name}[{idx}] 'encoders' must be a list of up to 16 numbers 1-16"
         for encoder in encoders:
             if not (_is_plain_int(encoder) and 1 <= encoder <= NUM_ENCODERS):
-                return f"SECTIONS[{idx}] has invalid encoder number {_show(encoder)} (must be 1-16)"
+                return f"{setting_name}[{idx}] has invalid encoder number {_show(encoder)} (must be 1-16)"
             if encoder in seen_encoders:
                 return f"Encoder {encoder} appears in more than one section"
             seen_encoders.add(encoder)
     return None
+
+
+def _load_sections(
+    raw: Mapping[str, Any],
+    setting_name: str,
+    default: tuple[dict[str, Any], ...],
+    errors: list[str],
+) -> tuple[dict[str, Any], ...]:
+    """Validate one section-list setting, falling back to ``default`` on error."""
+    raw_sections = raw.get(setting_name, default)
+    section_error = _validate_sections(raw_sections, setting_name=setting_name)
+    if section_error is None:
+        return tuple(
+            {"source": section["source"], "encoders": tuple(section["encoders"])}
+            for section in raw_sections
+        )
+    errors.append(f"{section_error}; using the factory {setting_name}")
+    return default
 
 
 def _validate_modes(raw_modes: Any, errors: list[str]) -> tuple[Any, ...] | None:
@@ -387,21 +452,47 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
         "must be a number from 0x00 to 0x7F",
     )
 
-    raw_sections = raw.get("SECTIONS", defaults.sections)
-    section_error = _validate_sections(raw_sections)
-    if section_error is None:
-        sections = tuple(
-            {"source": section["source"], "encoders": tuple(section["encoders"])}
-            for section in raw_sections
-        )
-    else:
-        errors.append(f"{section_error}; using the factory SECTIONS")
-        sections = defaults.sections
+    sections = _load_sections(raw, "SECTIONS", defaults.sections, errors)
+    main_selected_sections = _load_sections(
+        raw, "MAIN_SELECTED_SECTIONS", defaults.main_selected_sections, errors
+    )
 
-    encoder_ccs = raw.get("ENCODER_CCS", defaults.encoder_ccs)
-    cc_error = _validate_encoder_ccs(encoder_ccs)
+    main_global_raw = raw.get("MAIN_GLOBAL_ENCODERS", defaults.main_global_encoders)
+    main_global_error = _validate_main_global_encoders(main_global_raw)
+    if main_global_error is None:
+        main_global_encoders = tuple(main_global_raw)
+    else:
+        errors.append(f"{main_global_error}; using the factory MAIN_GLOBAL_ENCODERS")
+        main_global_encoders = defaults.main_global_encoders
+
+    full_tracks_raw = raw.get("FULL_LAYOUT_TRACKS", defaults.full_layout_tracks)
+    if _is_sequence(full_tracks_raw) and all(
+        isinstance(name, str) and name.strip() != "" for name in full_tracks_raw
+    ):
+        full_layout_tracks = tuple(name.strip() for name in full_tracks_raw)
+    else:
+        errors.append(
+            "FULL_LAYOUT_TRACKS must be a list of non-empty track names; "
+            "using the factory default"
+        )
+        full_layout_tracks = defaults.full_layout_tracks
+
+    mirror_raw = raw.get(
+        "RETURN_TRACK_MIRROR_TRACK", defaults.return_track_mirror_track
+    )
+    if isinstance(mirror_raw, str):
+        return_track_mirror_track = mirror_raw.strip()
+    else:
+        errors.append(
+            f"RETURN_TRACK_MIRROR_TRACK must be text (got {_show(mirror_raw)}); "
+            "using the factory default"
+        )
+        return_track_mirror_track = defaults.return_track_mirror_track
+
+    encoder_ccs_raw = raw.get("ENCODER_CCS", defaults.encoder_ccs)
+    cc_error = _validate_encoder_ccs(encoder_ccs_raw)
     if cc_error is None:
-        encoder_ccs = tuple(encoder_ccs)
+        encoder_ccs = tuple(encoder_ccs_raw)
     else:
         errors.append(f"{cc_error}; using the factory ENCODER_CCS")
         encoder_ccs = defaults.encoder_ccs
@@ -461,7 +552,9 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
                     "non-empty text to text; ignoring it"
                 )
 
-    order_raw = raw.get("OVERBRIDGE_PARAMETER_ORDER", defaults.overbridge_parameter_order)
+    order_raw = raw.get(
+        "OVERBRIDGE_PARAMETER_ORDER", defaults.overbridge_parameter_order
+    )
     if _is_sequence(order_raw) and all(isinstance(name, str) for name in order_raw):
         overbridge_parameter_order = tuple(order_raw)
     else:
@@ -482,6 +575,10 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[E16Config, list[str]]:
             midi_channel=midi_channel,
             encoder_ccs=encoder_ccs,
             sections=sections,
+            main_selected_sections=main_selected_sections,
+            main_global_encoders=main_global_encoders,
+            full_layout_tracks=full_layout_tracks,
+            return_track_mirror_track=return_track_mirror_track,
             tag_prefix=tag_prefix,
             short_names=tuple(short_names),
             overbridge_host_track_name=overbridge_host_track_name,

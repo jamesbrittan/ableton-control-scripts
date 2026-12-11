@@ -16,6 +16,10 @@ DEFAULT_SECTIONS = [
     {"source": "selected_sends", "encoders": range(13, 17)},
 ]
 
+DEFAULT_MAIN_SELECTED_SECTIONS = [
+    {"source": "main_tagged", "encoders": range(1, 17)},
+]
+
 
 class ParseTagTests(unittest.TestCase):
     def test_numbered_tag_with_name(self):
@@ -191,9 +195,9 @@ class AssignSectionsTests(unittest.TestCase):
         self.assertIn("'@M5'", warnings[2])
         self.assertFalse(any("#" in warning for warning in warnings))
 
-    def test_main_track_selected_leaves_selected_section_empty(self):
-        # Even if the caller passes the Main Track's candidates as selected,
-        # selected_is_main=True ignores them so Main tags only land in 9-12.
+    def test_main_track_selected_leaves_selected_section_empty_without_alt_layout(self):
+        # Without main_selected_sections, selected_is_main=True falls back to
+        # sections' main_tagged range (9-12) and ignores selected candidates.
         main = [
             ("glue", parse_tag("!Glue", "!")),
             ("tone", parse_tag("!12 Tone", "!")),
@@ -204,6 +208,126 @@ class AssignSectionsTests(unittest.TestCase):
         )
 
         self.assertEqual(assignments, {9: "glue", 12: "tone"})
+        self.assertEqual(warnings, [])
+
+    def test_main_track_selected_uses_all_16_encoders_with_main_selected_sections(self):
+        main = [(f"m{i}", parse_tag(f"!M{i}", "!")) for i in range(1, 17)]
+        extras = [("ob", Tag(number=None, name="Cutoff"))]
+
+        assignments, warnings = assign_sections(
+            DEFAULT_SECTIONS,
+            selected_candidates=main,
+            main_candidates=main,
+            selected_is_main=True,
+            selected_extra_candidates=extras,
+            main_selected_sections=DEFAULT_MAIN_SELECTED_SECTIONS,
+        )
+
+        self.assertEqual(assignments, {i: f"m{i}" for i in range(1, 17)})
+        self.assertEqual(warnings, [])
+
+    def test_normal_track_mirrors_main_encoders_1_to_4_not_9_to_12(self):
+        main = [
+            ("lpf", parse_tag("!1 LPF", "!")),
+            ("hpf", parse_tag("!2 HPF", "!")),
+            ("drive", parse_tag("!3 Drive", "!")),
+            ("comp", parse_tag("!4 Comp", "!")),
+            ("echo", parse_tag("!9 Echo", "!")),
+            ("delay", parse_tag("!12 Delay", "!")),
+            ("bad_num", parse_tag("!17 Bad", "!")),
+            *[(f"m{i}", parse_tag(f"!M{i}", "!")) for i in range(1, 12)],
+        ]
+
+        assignments, warnings = assign_sections(
+            DEFAULT_SECTIONS,
+            [],
+            main,
+            selected_is_main=False,
+            main_selected_sections=DEFAULT_MAIN_SELECTED_SECTIONS,
+            main_global_encoders=(1, 2, 3, 4),
+        )
+
+        # Normal track mirrors Main's encoders 1-4 onto 9-12; !9 Echo and !12 Delay
+        # stay on Main's encoders 9 and 12 without hijacking normal tracks.
+        self.assertEqual(assignments, {9: "lpf", 10: "hpf", 11: "drive", 12: "comp"})
+        # 6 pinned + 10 unnumbered fit in Main's 16 encoders; !17 Bad and !M11 warn.
+        self.assertEqual(len(warnings), 2)
+        self.assertIn("encoder 17", warnings[0])
+        self.assertIn("!M11", warnings[1])
+
+    def test_normal_track_mirrors_custom_main_global_encoders_and_preserves_gaps(self):
+        main = [
+            ("lpf", parse_tag("!LPF", "!")),
+            ("hpf", parse_tag("!HPF", "!")),
+            ("sc", parse_tag("!SC", "!")),
+            ("res", parse_tag("!Res", "!")),
+            ("drive", parse_tag("!Drive", "!")),
+            ("comp", parse_tag("!Comp", "!")),
+        ]
+
+        assignments, warnings = assign_sections(
+            DEFAULT_SECTIONS,
+            [],
+            main,
+            selected_is_main=False,
+            main_selected_sections=DEFAULT_MAIN_SELECTED_SECTIONS,
+            main_global_encoders=(1, 2, 5, 6),
+        )
+
+        self.assertEqual(assignments, {9: "lpf", 10: "hpf", 11: "drive", 12: "comp"})
+        self.assertEqual(warnings, [])
+
+        # Missing slots in the mirrored range stay blank to keep column alignment.
+        sparse_main = [
+            ("lpf", parse_tag("!1 LPF", "!")),
+            ("comp", parse_tag("!4 Comp", "!")),
+        ]
+        sparse_assignments, sparse_warnings = assign_sections(
+            DEFAULT_SECTIONS,
+            [],
+            sparse_main,
+            selected_is_main=False,
+            main_selected_sections=DEFAULT_MAIN_SELECTED_SECTIONS,
+            main_global_encoders=(1, 2, 3, 4),
+        )
+        self.assertEqual(sparse_assignments, {9: "lpf", 12: "comp"})
+        self.assertEqual(sparse_warnings, [])
+
+    def test_layout_without_main_section_skips_main_candidates_without_warnings(self):
+        full_selected_sections = [
+            {"source": "selected_tagged", "encoders": range(1, 17)},
+        ]
+        selected = [(f"s{i}", parse_tag(f"!S{i}", "!")) for i in range(1, 17)]
+        main = [(f"m{i}", parse_tag(f"!M{i}", "!")) for i in range(1, 17)]
+
+        assignments, warnings = assign_sections(
+            full_selected_sections,
+            selected,
+            main,
+            selected_is_main=False,
+            main_selected_sections=DEFAULT_MAIN_SELECTED_SECTIONS,
+            main_global_encoders=(1, 2, 3, 4),
+        )
+
+        self.assertEqual(assignments, {i: f"s{i}" for i in range(1, 17)})
+        self.assertEqual(warnings, [])
+
+    def test_layout_without_main_section_skips_main_candidates_without_warnings(self):
+        full_selected_sections = [
+            {"source": "selected_tagged", "encoders": range(1, 17)},
+        ]
+        selected = [(f"s{i}", parse_tag(f"!S{i}", "!")) for i in range(1, 17)]
+        main = [(f"m{i}", parse_tag(f"!M{i}", "!")) for i in range(1, 17)]
+
+        assignments, warnings = assign_sections(
+            full_selected_sections,
+            selected,
+            main,
+            selected_is_main=False,
+            main_selected_sections=DEFAULT_MAIN_SELECTED_SECTIONS,
+        )
+
+        self.assertEqual(assignments, {i: f"s{i}" for i in range(1, 17)})
         self.assertEqual(warnings, [])
 
     def test_no_candidates(self):

@@ -18,7 +18,12 @@ from ableton.v2.control_surface.elements import EncoderElement, SysexElement
 from .config import DEFAULT_CONFIG, load_config
 from .display import E16Display
 from .log_once import OnceLogger
-from .mapping import apply_encoder_plan, build_encoder_plan, read_items
+from .mapping import (
+    apply_encoder_plan,
+    build_encoder_plan,
+    read_items,
+    resolve_return_mirror_track,
+)
 from .overbridge import collect_voice_candidates, find_host_track
 from .sysex import SYSEX_START, MessageKind
 from .watch import StructureWatcher
@@ -202,14 +207,26 @@ class OXIE16SelectedSurface(SimpleControlSurface):
 
             selected_track = self.song.view.selected_track
             main_track = self.song.master_track
+            tracks = read_items(self.song, "tracks")
             return_tracks = read_items(self.song, "return_tracks")
 
+            # When a Return Track is selected and RETURN_TRACK_MIRROR_TRACK
+            # matches a track (default "FX Bus"), mirror that track's controls
+            # onto the E16 while keeping the Return Track's name as the Title.
+            mirror_track = resolve_return_mirror_track(
+                selected_track,
+                return_tracks,
+                tracks,
+                self._config.return_track_mirror_track,
+            )
+            control_track = mirror_track if mirror_track is not None else selected_track
+
             host_track = find_host_track(
-                read_items(self.song, "tracks"),
+                tracks,
                 self._config.overbridge_host_track_name,
             )
             voice_mapping = collect_voice_candidates(
-                selected_track,
+                control_track,
                 host_track,
                 self._config.overbridge_voice_track_prefix,
                 self._config.overbridge_voices_dict(),
@@ -225,15 +242,19 @@ class OXIE16SelectedSurface(SimpleControlSurface):
                     main_track,
                     host_track,
                     voice_mapping.mode_parameters,
+                    mirror_track=mirror_track,
                 )
 
             plan = build_encoder_plan(
                 sections=self._config.sections,
-                selected_track=selected_track,
+                selected_track=control_track,
                 main_track=main_track,
                 tag_prefix=self._config.tag_prefix,
                 return_tracks=return_tracks,
                 extra_selected_candidates=voice_mapping.candidates,
+                main_selected_sections=self._config.main_selected_sections,
+                full_layout_tracks=self._config.full_layout_tracks,
+                main_global_encoders=self._config.main_global_encoders,
             )
             for warning in plan.warnings:
                 self._log(warning)

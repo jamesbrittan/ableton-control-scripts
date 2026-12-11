@@ -13,6 +13,7 @@ from OXI_E16_Selected.mapping import (  # noqa: E402
     apply_encoder_plan,
     build_encoder_plan,
     collect_tagged_candidates,
+    resolve_return_mirror_track,
 )
 from OXI_E16_Selected.tags import Tag  # noqa: E402
 
@@ -209,8 +210,10 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
             main,
             "!",
             extra_selected_candidates=[(_StubParam("X"), Tag(None, "X"))],
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
         )
         self.assertEqual(plan.parameters, {})
+        self.assertEqual(plan.overbridge_encoders, frozenset())
 
     def test_selected_tagged_main_tagged_and_sends_mapping(self):
         p_hpf = _StubParam("!HPF")
@@ -265,7 +268,7 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
             },
         )
 
-    def test_selecting_main_track_blanks_selected_and_send_sections(self):
+    def test_selecting_main_track_falls_back_to_main_section_without_alt_layout(self):
         p_glue = _StubParam("!Glue")
         # Distinct Python objects sharing the same underlying Live track ID
         # mimic Boost.Python wrapper equality (`==` is True, `is` is False).
@@ -297,6 +300,282 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
         )
 
         self.assertEqual(plan.parameters, {9: p_glue})
+        self.assertTrue(plan.selected_is_main)
+
+    def test_selecting_main_track_maps_all_16_macros_and_normal_mirrors_global_slots(
+        self,
+    ):
+        macros = tuple(_StubParam(f"!M{i}") for i in range(1, 17))
+        # Distinct wrappers with the same track_id check Boost.Python `==`.
+        main_wrapper_a = _StubTrack(
+            "Main",
+            devices=(
+                _StubDevice(
+                    "Master Rack",
+                    can_have_chains=True,
+                    macros=macros,
+                    visible_macro_count=16,
+                ),
+            ),
+            sends=(),
+            track_id=999,
+        )
+        main_wrapper_b = _StubTrack(
+            "Main",
+            devices=main_wrapper_a.devices,
+            sends=(),
+            track_id=999,
+        )
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=main_wrapper_a,
+            main_track=main_wrapper_b,
+            tag_prefix="!",
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+            main_global_encoders=DEFAULT_CONFIG.main_global_encoders,
+        )
+
+        self.assertTrue(plan.selected_is_main)
+        self.assertEqual(plan.warnings, ())
+        self.assertEqual(plan.parameters, {i: macros[i - 1] for i in range(1, 17)})
+        self.assertEqual(plan.source_names, {i: f"M{i}" for i in range(1, 17)})
+
+        # Selecting a normal track mirrors Main's encoders 1-4 onto 9-12
+        # without logging overflow warnings for macros 5-16.
+        normal_track = _StubTrack("Drums")
+        normal_plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=normal_track,
+            main_track=main_wrapper_b,
+            tag_prefix="!",
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+            main_global_encoders=DEFAULT_CONFIG.main_global_encoders,
+        )
+        self.assertFalse(normal_plan.selected_is_main)
+        self.assertEqual(normal_plan.warnings, ())
+        self.assertEqual(
+            normal_plan.parameters,
+            {9: macros[0], 10: macros[1], 11: macros[2], 12: macros[3]},
+        )
+
+        # Custom main_global_encoders mirrors any four Main Track slots (e.g. 1, 2, 5, 6).
+        custom_plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=normal_track,
+            main_track=main_wrapper_b,
+            tag_prefix="!",
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+            main_global_encoders=(1, 2, 5, 6),
+        )
+        self.assertEqual(custom_plan.warnings, ())
+        self.assertEqual(
+            custom_plan.parameters,
+            {9: macros[0], 10: macros[1], 11: macros[4], 12: macros[5]},
+        )
+
+    def test_full_layout_track_maps_all_16_macros_and_omits_main_and_sends(self):
+        fx_macros = tuple(_StubParam(f"!F{i}") for i in range(1, 17))
+        main_macros = tuple(_StubParam(f"!M{i}") for i in range(1, 17))
+        send_a = _StubParam("Send A")
+        send_b = _StubParam("Send B")
+
+        fx_bus = _StubTrack(
+            "FX Bus",
+            devices=(
+                _StubDevice(
+                    "FX Rack",
+                    can_have_chains=True,
+                    macros=fx_macros,
+                    visible_macro_count=16,
+                ),
+            ),
+            sends=(send_a, send_b),
+        )
+        main_track = _StubTrack(
+            "Main",
+            devices=(
+                _StubDevice(
+                    "Main Rack",
+                    can_have_chains=True,
+                    macros=main_macros,
+                    visible_macro_count=16,
+                ),
+            ),
+            sends=(),
+        )
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=fx_bus,
+            main_track=main_track,
+            tag_prefix="!",
+            return_tracks=(_StubTrack("A-Reverb"), _StubTrack("B-Delay")),
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+            full_layout_tracks=DEFAULT_CONFIG.full_layout_tracks,
+            main_global_encoders=DEFAULT_CONFIG.main_global_encoders,
+        )
+
+        self.assertFalse(plan.selected_is_main)
+        self.assertEqual(plan.warnings, ())
+        self.assertEqual(plan.parameters, {i: fx_macros[i - 1] for i in range(1, 17)})
+        self.assertEqual(plan.source_names, {i: f"F{i}" for i in range(1, 17)})
+
+    def test_return_track_mirrors_fx_bus_controls_while_ignoring_non_returns(self):
+        fx_macros = tuple(_StubParam(f"!F{i}") for i in range(1, 17))
+        fx_bus = _StubTrack(
+            "# FX Bus",
+            devices=(
+                _StubDevice(
+                    "FX Rack",
+                    can_have_chains=True,
+                    macros=fx_macros,
+                    visible_macro_count=16,
+                ),
+            ),
+            track_id=100,
+        )
+        normal = _StubTrack("Synth", track_id=101)
+        # Distinct wrappers with the same track_id check Boost.Python `==`.
+        return_a_selected = _StubTrack("A-Reverb", track_id=501)
+        return_a_in_list = _StubTrack("A-Reverb", track_id=501)
+        return_b = _StubTrack("B-Delay", track_id=502)
+        tracks = (normal, fx_bus)
+        return_tracks = (return_a_in_list, return_b)
+
+        mirrored = resolve_return_mirror_track(
+            return_a_selected, return_tracks, tracks, "FX Bus"
+        )
+        self.assertIs(mirrored, fx_bus)
+
+        # Building the plan from the mirrored track yields FX Bus's exact 16 macros.
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=mirrored,
+            main_track=_StubTrack("Main"),
+            tag_prefix="!",
+            return_tracks=return_tracks,
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+            full_layout_tracks=DEFAULT_CONFIG.full_layout_tracks,
+            main_global_encoders=DEFAULT_CONFIG.main_global_encoders,
+        )
+        self.assertFalse(plan.selected_is_main)
+        self.assertEqual(plan.warnings, ())
+        self.assertEqual(plan.parameters, {i: fx_macros[i - 1] for i in range(1, 17)})
+        self.assertEqual(plan.source_names, {i: f"F{i}" for i in range(1, 17)})
+
+        # Non-return tracks, missing mirror track, or empty config return None.
+        self.assertIsNone(
+            resolve_return_mirror_track(normal, return_tracks, tracks, "FX Bus")
+        )
+        self.assertIsNone(
+            resolve_return_mirror_track(
+                return_a_selected, return_tracks, (normal,), "FX Bus"
+            )
+        )
+        self.assertIsNone(
+            resolve_return_mirror_track(return_a_selected, return_tracks, tracks, "")
+        )
+
+    def test_full_layout_track_matches_case_insensitively_and_ignores_number_prefix(
+        self,
+    ):
+        p_hpf = _StubParam("!HPF")
+        p_tail = _StubParam("!16 Tail")
+        p_glue = _StubParam("!Glue")
+        send_a = _StubParam("Send A")
+        main_track = _StubTrack(
+            "Main",
+            devices=(
+                _StubDevice(
+                    "Main Rack",
+                    can_have_chains=True,
+                    macros=(p_glue,),
+                    visible_macro_count=1,
+                ),
+            ),
+            sends=(),
+        )
+
+        for track_name in ("# FX Bus", "7 fx bus", "FX BUS"):
+            with self.subTest(track_name=track_name):
+                track = _StubTrack(
+                    track_name,
+                    devices=(
+                        _StubDevice(
+                            "FX Rack",
+                            can_have_chains=True,
+                            macros=(p_hpf, p_tail),
+                            visible_macro_count=2,
+                        ),
+                    ),
+                    sends=(send_a,),
+                )
+                plan = build_encoder_plan(
+                    sections=DEFAULT_CONFIG.sections,
+                    selected_track=track,
+                    main_track=main_track,
+                    tag_prefix="!",
+                    return_tracks=(_StubTrack("A-Reverb"),),
+                    main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+                    full_layout_tracks=DEFAULT_CONFIG.full_layout_tracks,
+                    main_global_encoders=DEFAULT_CONFIG.main_global_encoders,
+                )
+                self.assertFalse(plan.selected_is_main)
+                self.assertEqual(plan.warnings, ())
+                self.assertEqual(plan.parameters, {1: p_hpf, 16: p_tail})
+
+        # Unlisted tracks keep the normal 3-section layout (Main on 9-12, Sends on 13-16).
+        normal_track = _StubTrack(
+            "Synth",
+            devices=(
+                _StubDevice(
+                    "Rack",
+                    can_have_chains=True,
+                    macros=(p_hpf,),
+                    visible_macro_count=1,
+                ),
+            ),
+            sends=(send_a,),
+        )
+        normal_plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=normal_track,
+            main_track=main_track,
+            tag_prefix="!",
+            return_tracks=(_StubTrack("A-Reverb"),),
+            main_selected_sections=DEFAULT_CONFIG.main_selected_sections,
+            full_layout_tracks=DEFAULT_CONFIG.full_layout_tracks,
+            main_global_encoders=DEFAULT_CONFIG.main_global_encoders,
+        )
+        self.assertEqual(normal_plan.warnings, ())
+        self.assertEqual(normal_plan.parameters, {1: p_hpf, 9: p_glue, 13: send_a})
+
+    def test_full_layout_track_warns_on_17th_macro_overflow(self):
+        fx_macros = tuple(_StubParam(f"!F{i}") for i in range(1, 18))
+        fx_bus = _StubTrack(
+            "FX Bus",
+            devices=(
+                _StubDevice(
+                    "FX Rack",
+                    can_have_chains=True,
+                    macros=fx_macros,
+                    visible_macro_count=17,
+                ),
+            ),
+        )
+
+        plan = build_encoder_plan(
+            sections=DEFAULT_CONFIG.sections,
+            selected_track=fx_bus,
+            main_track=_StubTrack("Main"),
+            tag_prefix="!",
+            full_layout_tracks=DEFAULT_CONFIG.full_layout_tracks,
+        )
+
+        self.assertEqual(len(plan.parameters), 16)
+        self.assertEqual(len(plan.warnings), 1)
+        self.assertIn("!F17", plan.warnings[0])
 
     def test_warnings_use_the_configured_tag_prefix(self):
         rack = _StubDevice(
@@ -366,7 +645,6 @@ class BuildAndApplyEncoderPlanTests(unittest.TestCase):
                 self.assertEqual(encoders[enc_num].sent_values, [(0, True)])
 
 
-
 class _UnreadableParam:
     """A macro Live deleted mid-refresh: reading its name raises."""
 
@@ -419,7 +697,9 @@ class _BrokenList:
 
 class UnloopableListTests(unittest.TestCase):
     def test_lists_that_cannot_be_looped_over_are_skipped(self):
-        good_rack = _StubDevice("Good", can_have_chains=True, macros=(_StubParam("!HPF"),))
+        good_rack = _StubDevice(
+            "Good", can_have_chains=True, macros=(_StubParam("!HPF"),)
+        )
         bad_rack = _StubDevice("Bad", can_have_chains=True)
         bad_rack.parameters = _BrokenList()
         bad_rack.chains = 7  # not a list at all
@@ -430,6 +710,7 @@ class UnloopableListTests(unittest.TestCase):
         odd_track = _StubTrack("Odd")
         odd_track.devices = 5
         self.assertEqual(collect_tagged_candidates(odd_track, "!"), [])
+
 
 if __name__ == "__main__":
     unittest.main()

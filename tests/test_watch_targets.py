@@ -157,6 +157,27 @@ class CollectWatchSubscriptionsTests(unittest.TestCase):
 
         self.assertEqual(len(subs), 3)  # selected name + devices, main devices
 
+    def test_mirror_track_name_devices_and_racks_are_watched(self):
+        fx_macro = _StubParam("!Mix")
+        fx_rack = _StubDevice(
+            "FX Rack",
+            can_have_chains=True,
+            macros=(fx_macro,),
+            visible_macro_count=1,
+        )
+        return_a = _StubTrack("A-Reverb", track_id=10)
+        fx_bus = _StubTrack("FX Bus", devices=(fx_rack,), track_id=20)
+        main = _StubTrack("Main", track_id=30)
+
+        subs = collect_watch_subscriptions(return_a, main, mirror_track=fx_bus)
+
+        self.assertIn(WatchSubscription(return_a, EVENT_NAME), subs)
+        self.assertIn(WatchSubscription(fx_bus, EVENT_NAME), subs)
+        self.assertIn(WatchSubscription(fx_bus, EVENT_DEVICES), subs)
+        self.assertIn(WatchSubscription(fx_rack, EVENT_CHAINS), subs)
+        self.assertIn(WatchSubscription(fx_rack, EVENT_VISIBLE_MACRO_COUNT), subs)
+        self.assertIn(WatchSubscription(fx_macro, EVENT_NAME), subs)
+
     def test_walks_racks_nested_chains_and_visible_macros_on_both_tracks(self):
         m_outer_tagged = _StubParam("!1 Cutoff")
         m_outer_untagged = _StubParam("Macro 2")

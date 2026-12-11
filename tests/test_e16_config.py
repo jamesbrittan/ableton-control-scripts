@@ -28,6 +28,13 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(cfg.midi_channel, 1)
         self.assertEqual(cfg.midi_channel_index, 0)
         self.assertEqual(cfg.encoder_ccs, tuple(range(1, 17)))
+        self.assertEqual(
+            cfg.main_selected_sections,
+            ({"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(1, 17))},),
+        )
+        self.assertEqual(cfg.main_global_encoders, (1, 2, 3, 4))
+        self.assertEqual(cfg.full_layout_tracks, ("FX Bus",))
+        self.assertEqual(cfg.return_track_mirror_track, "FX Bus")
         self.assertEqual(cfg.tag_prefix, "!")
         self.assertFalse(cfg.send_sysex_values)
         self.assertEqual(cfg.sysex_manufacturer_id, 0x7D)
@@ -41,6 +48,12 @@ class E16ConfigValidationTests(unittest.TestCase):
                     {"source": SOURCE_SELECTED_TAGGED, "encoders": range(1, 13)},
                     {"source": SOURCE_SELECTED_SENDS, "encoders": range(13, 17)},
                 ],
+                "MAIN_SELECTED_SECTIONS": [
+                    {"source": SOURCE_MAIN_TAGGED, "encoders": range(1, 13)},
+                ],
+                "MAIN_GLOBAL_ENCODERS": (1, 2, 5, 6),
+                "FULL_LAYOUT_TRACKS": ["FX Bus", " Drum Bus "],
+                "RETURN_TRACK_MIRROR_TRACK": " Aux Master ",
                 "TAG_PREFIX": "E16",
                 "SHORT_NAMES": {"Filter Cutoff": "Cut"},
                 "SEND_SYSEX_VALUES": True,
@@ -50,9 +63,61 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(cfg.midi_channel, 3)
         self.assertEqual(cfg.midi_channel_index, 2)
+        self.assertEqual(
+            cfg.main_selected_sections,
+            ({"source": SOURCE_MAIN_TAGGED, "encoders": tuple(range(1, 13))},),
+        )
+        self.assertEqual(cfg.main_global_encoders, (1, 2, 5, 6))
+        self.assertEqual(cfg.full_layout_tracks, ("FX Bus", "Drum Bus"))
+        self.assertEqual(cfg.return_track_mirror_track, "Aux Master")
         self.assertEqual(cfg.tag_prefix, "E16")
         self.assertEqual(cfg.short_names_dict(), {"Filter Cutoff": "Cut"})
         self.assertTrue(cfg.send_sysex_values)
+
+    def test_return_track_mirror_track_can_be_empty_and_non_string_falls_back(self):
+        cfg, errors = validate_config({"RETURN_TRACK_MIRROR_TRACK": ""})
+        self.assertEqual((cfg.return_track_mirror_track, errors), ("", []))
+
+        for bad in (None, 5, ["FX Bus"]):
+            with self.subTest(bad=bad):
+                cfg, errors = validate_config({"RETURN_TRACK_MIRROR_TRACK": bad})
+                self.assertEqual(cfg, DEFAULT_CONFIG)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("RETURN_TRACK_MIRROR_TRACK", errors[0])
+
+    def test_main_global_encoders_can_be_empty_and_invalid_values_fall_back(self):
+        cfg, errors = validate_config({"MAIN_GLOBAL_ENCODERS": ()})
+        self.assertEqual((cfg.main_global_encoders, errors), ((), []))
+
+        for bad in ("1234", [0, 1], [1, 17], [True], [1, 1], range(1, 20), 5):
+            with self.subTest(bad=bad):
+                cfg, errors = validate_config({"MAIN_GLOBAL_ENCODERS": bad})
+                self.assertEqual(cfg, DEFAULT_CONFIG)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("MAIN_GLOBAL_ENCODERS", errors[0])
+
+    def test_full_layout_tracks_can_be_empty_and_invalid_values_fall_back(self):
+        cfg, errors = validate_config({"FULL_LAYOUT_TRACKS": ()})
+        self.assertEqual((cfg.full_layout_tracks, errors), ((), []))
+
+        for bad in ("FX Bus", ["FX Bus", 42], [""], ["   "], None):
+            with self.subTest(bad=bad):
+                cfg, errors = validate_config({"FULL_LAYOUT_TRACKS": bad})
+                self.assertEqual(cfg, DEFAULT_CONFIG)
+                self.assertEqual(len(errors), 1)
+                self.assertIn("FULL_LAYOUT_TRACKS", errors[0])
+
+    def test_invalid_main_selected_sections_falls_back(self):
+        cfg, errors = validate_config(
+            {
+                "MAIN_SELECTED_SECTIONS": [
+                    {"source": "bogus_source", "encoders": range(1, 5)},
+                ]
+            }
+        )
+        self.assertEqual(cfg, DEFAULT_CONFIG)
+        self.assertEqual(len(errors), 1)
+        self.assertIn("MAIN_SELECTED_SECTIONS", errors[0])
 
     def test_duplicate_encoder_across_sections_falls_back(self):
         cfg, errors = validate_config(
@@ -104,9 +169,7 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertEqual(cfg.overbridge_host_track_name, "OB Host")
         self.assertEqual(cfg.overbridge_voice_track_prefix, "SYN ")
-        self.assertEqual(
-            cfg.overbridge_voices_dict(), {"Kick": "T1", "Snare": "T2"}
-        )
+        self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1", "Snare": "T2"})
 
     def test_overbridge_parameter_order_default_and_validation(self):
         self.assertEqual(
@@ -159,9 +222,7 @@ class E16ConfigValidationTests(unittest.TestCase):
         self.assertEqual(DEFAULT_CONFIG.overbridge_voices_dict(), {})
 
     def test_bad_overbridge_voice_entry_is_dropped_alone(self):
-        cfg, errors = validate_config(
-            {"OVERBRIDGE_VOICES": {"Kick": "T1", "Snare": 2}}
-        )
+        cfg, errors = validate_config({"OVERBRIDGE_VOICES": {"Kick": "T1", "Snare": 2}})
         self.assertEqual(cfg.overbridge_voices_dict(), {"Kick": "T1"})
         self.assertEqual(len(errors), 1)
 
@@ -182,6 +243,7 @@ class E16ConfigValidationTests(unittest.TestCase):
             {"SHORT_NAMES": ["not", "a", "dict"]},
             {"OVERBRIDGE_SHORT_NAMES": ["not", "a", "dict"]},
             {"SEND_SYSEX_VALUES": "yes"},
+            {"RETURN_TRACK_MIRROR_TRACK": 42},
             {"OVERBRIDGE_HOST_TRACK_NAME": ""},
             {"OVERBRIDGE_HOST_TRACK_NAME": 5},
             {"OVERBRIDGE_VOICE_TRACK_PREFIX": ""},
@@ -228,13 +290,37 @@ class EditedConfigTests(unittest.TestCase):
         edits = {
             "MIDI_CHANNEL": ("99", "midi_channel", 1),
             "TAG_PREFIX": ("['!']", "tag_prefix", "!"),
-            "SHORT_NAMES": ("['not', 'a', 'dict']", "short_names", DEFAULT_CONFIG.short_names),
+            "SHORT_NAMES": (
+                "['not', 'a', 'dict']",
+                "short_names",
+                DEFAULT_CONFIG.short_names,
+            ),
             "ENCODER_CCS": ("[1, 2, 3]", "encoder_ccs", tuple(range(1, 17))),
             "SYSEX_MANUFACTURER_ID": ("0x80", "sysex_manufacturer_id", 0x7D),
             "SECTIONS": (
                 '[{"source": "selected_tagged", "encoders": range(13, 10**6)}]',
                 "sections",
                 DEFAULT_CONFIG.sections,
+            ),
+            "MAIN_SELECTED_SECTIONS": (
+                '[{"source": "main_tagged", "encoders": range(1, 20)}]',
+                "main_selected_sections",
+                DEFAULT_CONFIG.main_selected_sections,
+            ),
+            "MAIN_GLOBAL_ENCODERS": (
+                "[0, 1, 2, 3]",
+                "main_global_encoders",
+                DEFAULT_CONFIG.main_global_encoders,
+            ),
+            "FULL_LAYOUT_TRACKS": (
+                '"FX Bus"',
+                "full_layout_tracks",
+                DEFAULT_CONFIG.full_layout_tracks,
+            ),
+            "RETURN_TRACK_MIRROR_TRACK": (
+                "123",
+                "return_track_mirror_track",
+                DEFAULT_CONFIG.return_track_mirror_track,
             ),
         }
         for name, (value_source, field_name, factory_value) in edits.items():

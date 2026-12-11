@@ -9,12 +9,42 @@ pure modules (never ``Live`` or ``ableton``) so it can be unit-tested with
 lightweight stub tracks, devices, parameters and encoders outside Live.
 """
 
+import re
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from .config import NUM_ENCODERS, SOURCE_SELECTED_SENDS
+from .config import NUM_ENCODERS, SOURCE_SELECTED_SENDS, SOURCE_SELECTED_TAGGED
 from .tags import Tag, assign_sections, parse_tag
+
+# Optional leading Ableton Live track-number prefix: typing ``#`` at the start
+# of a track name makes Live show the track number in the UI (for example
+# ``# FX Bus``, ``# Overbridge``, or ``4 ST T1 Kick``). Using ``[0-9]`` rather
+# than ``\d`` keeps matching to ASCII digits.
+_TRACK_NUMBER_PREFIX_RE = re.compile(r"^(?:#|[0-9]+)[ \t._-]*")
+
+# Full 16-encoder Selected Track layout used for tracks listed in
+# ``FULL_LAYOUT_TRACKS`` (for example ``"FX Bus"``).
+_FULL_SELECTED_SECTIONS: tuple[dict[str, Any], ...] = (
+    {"source": SOURCE_SELECTED_TAGGED, "encoders": tuple(range(1, NUM_ENCODERS + 1))},
+)
+
+
+def strip_track_number_prefix(name: str) -> str:
+    """Remove a leading ``#`` or Live track number (and any separator) from ``name``."""
+    return _TRACK_NUMBER_PREFIX_RE.sub("", name.lstrip(), count=1)
+
+
+def matches_track_name(track_name: str, wanted: str) -> bool:
+    """Return True when ``track_name`` matches ``wanted``, ignoring case and ``#``/number prefix."""
+    target = wanted.strip().casefold()
+    if not target:
+        return False
+    stripped = track_name.strip()
+    return (
+        stripped.casefold() == target
+        or strip_track_number_prefix(stripped).casefold() == target
+    )
 
 
 def is_valid_obj(obj: Any) -> bool:
@@ -57,9 +87,44 @@ def read_items(obj: Any, attribute: str) -> tuple[Any, ...]:
         return ()
 
 
-def _is_plain_int(value: Any) -> bool:
-    """Return True for an int that is not a bool (bool subclasses int in Python)."""
-    return isinstance(value, int) and not isinstance(value, bool)
+def find_track_by_name(tracks: Sequence[Any], wanted: str) -> Any | None:
+    """Return the first track matching ``wanted`` (ignoring case and ``#``/number prefix), or ``None``."""
+    if not wanted or not wanted.strip():
+        return None
+    for track in tracks:
+        if not is_valid_obj(track):
+            continue
+        name = read_attr(track, "name", "")
+        if isinstance(name, str) and matches_track_name(name, wanted):
+            return track
+    return None
+
+
+def _is_return_track(track: Any, return_tracks: Sequence[Any]) -> bool:
+    """Return True when ``track`` is one of Live's ``return_tracks``."""
+    if not is_valid_obj(track):
+        return False
+    # Use ``==`` rather than ``is`` because Live's Boost.Python API can return
+    # distinct Python wrapper objects referring to the same underlying Track.
+    return any(is_valid_obj(ret) and track == ret for ret in return_tracks)
+
+
+def resolve_return_mirror_track(
+    selected_track: Any,
+    return_tracks: Sequence[Any],
+    tracks: Sequence[Any],
+    mirror_track_name: str,
+) -> Any | None:
+    """Return the track to mirror when a Return Track is selected, or ``None``.
+
+    When ``selected_track`` is one of Live's ``return_tracks`` and
+    ``mirror_track_name`` names a track in ``tracks`` (for example ``"FX Bus"``),
+    returns that track so the E16 shows its exact controls while keeping the
+    Return Track's own name as the OLED Title.
+    """
+    if not mirror_track_name or not _is_return_track(selected_track, return_tracks):
+        return None
+    return find_track_by_name(tracks, mirror_track_name)
 
 
 def visible_rack_macros(rack: Any) -> Sequence[Any]:
@@ -75,7 +140,11 @@ def visible_rack_macros(rack: Any) -> Sequence[Any]:
         return ()
 
     visible_count = read_attr(rack, "visible_macro_count")
-    if _is_plain_int(visible_count) and visible_count >= 0:
+    if (
+        isinstance(visible_count, int)
+        and not isinstance(visible_count, bool)
+        and visible_count >= 0
+    ):
         # Slice from index 1 (skipping Device On) up to, not including,
         # 1 + visible_count: exactly the visible macros.
         return parameters[1 : 1 + visible_count]
@@ -131,6 +200,16 @@ def _collect_send_encoders(sections: Sequence[Mapping[str, Any]]) -> list[int]:
     return sorted(encoders)
 
 
+def _is_full_layout_track(track: Any, full_layout_tracks: Sequence[str]) -> bool:
+    """Return True if ``track``'s name matches any entry in ``full_layout_tracks``."""
+    if not is_valid_obj(track) or not full_layout_tracks:
+        return False
+    name = read_attr(track, "name", "")
+    if not isinstance(name, str):
+        return False
+    return any(matches_track_name(name, wanted) for wanted in full_layout_tracks)
+
+
 @dataclass(frozen=True)
 class MappingPlan:
     """Resolved parameter assignments for E16 encoders 1-16 on one refresh.
@@ -163,12 +242,17 @@ def build_encoder_plan(
     tag_prefix: str,
     return_tracks: Sequence[Any] = (),
     extra_selected_candidates: Sequence[tuple[Any, Tag]] = (),
+    main_selected_sections: Sequence[Mapping[str, Any]] | None = None,
+    full_layout_tracks: Sequence[str] = (),
+    main_global_encoders: Sequence[int] | None = None,
 ) -> MappingPlan:
     """Resolve which Live parameter each E16 encoder (1-16) should control.
 
     Args:
-        sections: Validated Encoder Section definitions from ``config.py``.
-        selected_track: Live's current ``song.view.selected_track`` (or None).
+        sections: Validated Encoder Section definitions from ``config.py`` used
+            when a normal track is selected.
+        selected_track: Live's current ``song.view.selected_track`` (or the
+            mirrored track when a Return Track mirrors ``FX Bus``).
         main_track: Live's ``song.master_track`` (or None).
         tag_prefix: Prefix identifying Tagged Parameters (default ``"!"``).
         return_tracks: Live's ``song.return_tracks`` sequence, used to supply
@@ -177,6 +261,15 @@ def build_encoder_plan(
             Selected Track's Racks (the Overbridge parameters of a Voice
             Track). They go after the Rack Tagged Parameters, so they only
             fill encoders those leave free.
+        main_selected_sections: Optional Encoder Section definitions used when
+            the Main Track itself is selected (for example all 16 encoders for
+            ``main_tagged``). Falls back to ``sections`` when omitted.
+        full_layout_tracks: Track names (matched case-insensitively, ignoring
+            any leading ``#`` track-number prefix) that use all 16 encoders for
+            their own Tagged Parameters instead of ``sections``.
+        main_global_encoders: Optional sequence of Main Track encoder numbers
+            (from ``main_selected_sections``) to mirror onto normal tracks'
+            ``main_tagged`` section (for example ``(1, 2, 3, 4)`` -> 9-12).
 
     Returns:
         A :class:`MappingPlan` mapping assigned 1-based encoder numbers to
@@ -190,16 +283,24 @@ def build_encoder_plan(
         and is_valid_obj(main_track)
         and selected_track == main_track
     )
+    active_sections = (
+        _FULL_SELECTED_SECTIONS
+        if not selected_is_main
+        and _is_full_layout_track(selected_track, full_layout_tracks)
+        else sections
+    )
 
     selected_candidates = (
-        [] if selected_is_main else collect_tagged_candidates(selected_track, tag_prefix)
+        []
+        if selected_is_main
+        else collect_tagged_candidates(selected_track, tag_prefix)
     )
     main_candidates = collect_tagged_candidates(main_track, tag_prefix)
 
     # Carry (param, tag.name) as each candidate's key so assign_sections
     # preserves both the target parameter and its parsed tag_name together.
     assignments, warnings = assign_sections(
-        sections=sections,
+        sections=active_sections,
         selected_candidates=[
             ((param, tag.name), tag) for param, tag in selected_candidates
         ],
@@ -209,6 +310,8 @@ def build_encoder_plan(
         selected_extra_candidates=[
             ((param, tag.name), tag) for param, tag in extra_selected_candidates
         ],
+        main_selected_sections=main_selected_sections,
+        main_global_encoders=main_global_encoders,
     )
 
     parameters: dict[int, Any] = {}
@@ -223,11 +326,12 @@ def build_encoder_plan(
         if not selected_is_main and any(param == extra for extra in extra_parameters):
             overbridge_encoders.add(encoder_num)
 
-    # Map Sends A-D on the Selected Track (the Main Track has no sends).
+    # Map Sends A-D on the Selected Track (the Main Track has no sends, and
+    # full-layout tracks have no selected_sends section).
     if is_valid_obj(selected_track) and not selected_is_main:
         mixer_device = read_attr(selected_track, "mixer_device")
         sends = read_items(mixer_device, "sends") if is_valid_obj(mixer_device) else ()
-        for send_idx, encoder_num in enumerate(_collect_send_encoders(sections)):
+        for send_idx, encoder_num in enumerate(_collect_send_encoders(active_sections)):
             if send_idx < len(sends) and is_valid_obj(sends[send_idx]):
                 parameters[encoder_num] = sends[send_idx]
                 if send_idx < len(return_tracks) and is_valid_obj(

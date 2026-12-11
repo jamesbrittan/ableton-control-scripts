@@ -5,7 +5,7 @@ Vibe coded, not serious work. Expect mistakes.
 Two Ableton Live 12 Remote Scripts (plus a companion Lua script for the OXI E16) designed to work alongside an Ableton Push 3 in a fixed 12-Column Live Set:
 
 - **`Faderfox_MX12_Mixer`** gives global mixer control across the first 11 Top-level Tracks and the Main Track, with hardware-truth Pick-up, Mute Row and Select Row LED feedback, and Hardware Recall.
-- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
+- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx and optional encoder push track jumps. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
 
 See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide and the codebase.
 
@@ -17,9 +17,15 @@ See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide 
 
 | Encoders | Encoder Section | Controls | Notes |
 | --- | --- | --- | --- |
-| 1–8 | `selected_tagged` | Tagged Parameters on the Selected Track | Blank when the Selected Track is the Main Track |
-| 9–12 | `main_tagged` | Tagged Parameters on the Main Track | Always shown, whatever track is selected |
-| 13–16 | `selected_sends` | Sends A–D of the Selected Track | Blank where a return track does not exist (the Main Track has no sends) |
+| 1–8 | `selected_tagged` | Tagged Parameters on the Selected Track | Expands to all 16 encoders on tracks in `FULL_LAYOUT_TRACKS` (default `FX Bus`); Return Tracks mirror `RETURN_TRACK_MIRROR_TRACK` (default `FX Bus`) while keeping their own Title; Main Track shows Main Track Tagged Parameters across 1–16 (`MAIN_SELECTED_SECTIONS`) |
+| 9–12 | `main_tagged` | Main Track encoders in `MAIN_GLOBAL_ENCODERS` (default 1–4) | Mirrors Main Track's Row 1 (encoders 1–4) onto encoders 9–12 on normal tracks; expands to encoders 1–16 on the Main Track; omitted on `FULL_LAYOUT_TRACKS` and mirrored Return Tracks |
+| 13–16 | `selected_sends` | Sends A–D of the Selected Track | Blank where a return track does not exist; omitted on the Main Track, `FULL_LAYOUT_TRACKS` and mirrored Return Tracks |
+
+**Encoder pushes (optional direct track jumps):** Pushing any E16 encoder jumps Live's Selected Track regardless of which track is currently focused (and unpins the E16 if it was pinned via MX12 Grey 12):
+
+- **Encoders 1–14:** Jump to Top-level Tracks 1–14 (excluding group children, matching MX12 Column order)
+- **Encoder 15:** Jump to `FX Bus`
+- **Encoder 16:** Jump to the Main Track
 
 ### Default Faderfox MX12 layout
 
@@ -147,12 +153,17 @@ Faderfox's own quick-start guide recommends putting faders and pots in *snap* mo
 
 Set up a scene for Ableton Live in the **OXI App**:
 
-1. On **Page 1**, configure encoders **1–16** as:
+1. On **Page 1**, configure encoders **1–16** (turn) as:
    - Type: **CC Abs**
    - MIDI channel: **1**
    - CC numbers: **1–16** (encoder 1 → CC 1, …, encoder 16 → CC 16)
    - Range: **0–127**
-2. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
+2. *(Optional, for encoder push track jumps)* On **Page 1**, configure each encoder's **Push Action** as:
+   - Type: **CC**
+   - MIDI channel: **1** (Same as Page)
+   - CC numbers: **17–32** (encoder 1 push → CC 17, …, encoder 16 push → CC 32)
+   - Mode: **Press Only** (`P.Val = 127`) or **Press & Release** (`127` / `0`)
+3. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
 
 ---
 
@@ -165,7 +176,7 @@ Set up a scene for Ableton Live in the **OXI App**:
 - **Unnumbered tag:** `!` followed by the macro name — for example `!HPF`, `!Drive`, or `!3D Width` (unnumbered because the digit `3` is not followed by a space).
 - **Numbered tag:** `!` followed by 1 or 2 digits, then whitespace (or the end of the name) — for example `!5 Filter Cutoff` pins the macro to encoder 5 with name `Filter Cutoff`, and `!12` pins it to encoder 12 with an empty name.
 - **Placement order:** Numbered tags are placed first (provided the encoder number belongs to that track's Encoder Section and is not already taken). Unnumbered tags then fill the lowest free encoders in walk order: track devices left to right, each Rack's visible macros in order, then nested Rack chains recursively.
-- **Section rules:** A Tagged Parameter on the Selected Track can only land in `selected_tagged` (default encoders 1–8), and a Tagged Parameter on the Main Track can only land in `main_tagged` (default encoders 9–12). Selecting the Main Track leaves encoders 1–8 and 13–16 blank, keeps 9–12 mapped, and sets the OLED Title to `Main`.
+- **Section rules:** Selecting the Main Track maps up to 16 Main Track Tagged Parameters across all 16 encoders (`MAIN_SELECTED_SECTIONS`, numbered `!1`–`!16` or unnumbered in walk order), with the OLED Title set to `Main`. On any normal track, Tagged Parameters on the Selected Track land in `selected_tagged` (default encoders 1–8) and encoders 9–12 (`main_tagged`) mirror the Main Track encoders listed in `MAIN_GLOBAL_ENCODERS` (default `(1, 2, 3, 4)` — Main Track's Row 1, whether pinned with `!1`–`!4` or unnumbered). Selecting a track named in `FULL_LAYOUT_TRACKS` (default `("FX Bus",)`, matched case-insensitively and ignoring Live's optional `#` / track-number prefix) likewise gives all 16 encoders to that track's own Tagged Parameters (no Main Track macros or Sends A–D), keeping the track's own name as the OLED Title. Selecting any Return Track (aux send track) mirrors `RETURN_TRACK_MIRROR_TRACK` (default `"FX Bus"`) onto the E16 so you see the exact same 16 controls while keeping the Return Track's own name as the OLED Title.
 
 ### Examples
 
@@ -175,7 +186,7 @@ Set up a scene for Ableton Live in the **OXI App**:
 | Selected Track Rack | `!Filter` | Encoder 2 | `Fltr` |
 | Selected Track Rack | `!Filter` (second clash) | Encoder 3 | `Flt2` |
 | Selected Track Rack | `!5 Filter Cutoff` | Encoder 5 (pinned) | `FlCt` (or `Cut` via `SHORT_NAMES`) |
-| Main Track Rack | `!Glue` | Encoder 9 (first free in 9–12) | `Glue` |
+| Main Track Rack | `!1 LPF` (or 1st `!LPF`) | Encoder 1 on Main; mirrored to Encoder 9 on normal tracks | `LPF` |
 | Return Track A | `A-Reverb` | Encoder 13 (`selected_sends`) | `ARvr` |
 | Return Track B | `B-Delay` | Encoder 14 (`selected_sends`) | `BDly` |
 
@@ -237,7 +248,13 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | --- | --- | --- |
 | `MIDI_CHANNEL` | `1` | MIDI channel (1–16) as shown on the E16 |
 | `ENCODER_CCS` | `tuple(range(1, 17))` (CC 1–16) | Absolute CC numbers for E16 encoders 1–16 |
-| `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout; each encoder 1–16 may appear in at most one section |
+| `ENCODER_PUSH_CCS` | `tuple(range(17, 33))` (CC 17–32) | Push Action CC numbers for E16 encoders 1–16 (must not overlap `ENCODER_CCS`; set `()` to disable encoder push jumps) |
+| `ENCODER_PUSH_TARGETS` | `{1: 1, …, 14: 14, 15: "FX Bus", 16: "main"}` | Direct track-jump target per encoder push: positive int for Top-level Track `N`, `"main"` for Main Track, or a track name (case-insensitive, ignoring `#`/number prefix) |
+| `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout on normal tracks; each encoder 1–16 may appear in at most one section |
+| `MAIN_SELECTED_SECTIONS` | `main_tagged` (1–16) | Encoder Section layout used when the Main Track itself is selected |
+| `MAIN_GLOBAL_ENCODERS` | `(1, 2, 3, 4)` | Main Track encoder slots (1–16, from `MAIN_SELECTED_SECTIONS`) mirrored onto normal tracks' `main_tagged` section (encoders 9–12) |
+| `FULL_LAYOUT_TRACKS` | `("FX Bus",)` | Track names (case-insensitive, ignoring `#` / track-number prefix) that use all 16 encoders for their own Tagged Parameters |
+| `RETURN_TRACK_MIRROR_TRACK` | `"FX Bus"` | Track whose controls are mirrored onto the E16 whenever any Return Track (aux send track) is selected, keeping the Return Track's own Title (`""` disables) |
 | `TAG_PREFIX` | `"!"` | Prefix marking a Rack macro as a Tagged Parameter |
 | `SHORT_NAMES` | `{}` | Short-name Table mapping full parameter names to hand-picked 4-character Labels, for every encoder |
 | `OVERBRIDGE_SHORT_NAMES` | Syntakt names (`Freq`, `Res`, `Fdep`, `Fdec`, `Attk`, `Dec`, `Hold`, `Sust`, `Rel`, `LFO`) | Short-name Table used only for Overbridge parameters; `SHORT_NAMES` entries take priority |
@@ -325,7 +342,7 @@ luac -p lua/e16_live.e16script
 | Path | Contents |
 | --- | --- |
 | `remote_scripts/Faderfox_MX12_Mixer/` | MX12 Remote Script (Columns 1–12, Pick-up, Mute/Select Rows, Hardware Recall) |
-| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Overbridge Voice Track parameters) |
+| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Encoder Push track jumps, Overbridge Voice Track parameters) |
 | `lua/e16_live.e16script` | Companion OXI E16 Lua scene script (Labels, Title, page cleanup, `04` Hello) |
 | `tests/` | `unittest` suite for all pure Python modules |
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology used across code and docs |

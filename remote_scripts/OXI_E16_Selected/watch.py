@@ -5,10 +5,11 @@ Owns every Live listener that triggers an E16 refresh:
 
 - static Song listeners (``song.view.selected_track``, ``song.return_tracks``
   and ``song.tracks``);
-- dynamic listeners rebuilt on every refresh for the Selected Track and Main
-  Track (track ``devices``, Selected Track ``name`` for the Title, Rack
-  ``chains`` and ``visible_macro_count``, chain ``devices``, and visible macro
-  ``name``), plus the Overbridge Host Track's ``name`` and ``devices``.
+- dynamic listeners rebuilt on every refresh for the Selected Track, optional
+  mirrored track (e.g. ``FX Bus`` while on a Return Track), and Main Track
+  (track ``devices``, Selected Track ``name`` for the Title, Rack ``chains``
+  and ``visible_macro_count``, chain ``devices``, and visible macro ``name``),
+  plus the Overbridge Host Track's ``name`` and ``devices``.
 
 Every listener only calls ``on_change()`` (which schedules a single batched
 refresh on Live's next tick); listeners never change the Live Set.
@@ -131,16 +132,25 @@ class StructureWatcher(EventObject):
         self._dynamic_slots.append(slot)
 
     def rebuild(
-        self, selected_track, main_track, host_track=None, mode_parameters=()
+        self,
+        selected_track,
+        main_track,
+        host_track=None,
+        mode_parameters=(),
+        mirror_track=None,
     ) -> None:
-        """Drop all old dynamic listeners and attach listeners for both tracks.
+        """Drop all old dynamic listeners and attach listeners for watched tracks.
 
         Safe to call after a track or device is deleted: dead Live objects are
         skipped without raising.
         """
         self._clear_dynamic_slots()
         for subscription in collect_watch_subscriptions(
-            selected_track, main_track, host_track, mode_parameters
+            selected_track,
+            main_track,
+            host_track,
+            mode_parameters,
+            mirror_track=mirror_track,
         ):
             self._attach_dynamic_slot(subscription.subject, subscription.event_name)
 

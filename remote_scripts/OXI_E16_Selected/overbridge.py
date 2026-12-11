@@ -15,11 +15,16 @@ This module imports only the Python standard library and local pure modules
 (never ``Live`` or ``ableton``) so it can be unit-tested with stub objects.
 """
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple
 
-from .mapping import is_valid_obj, read_attr, read_items
+from .mapping import (
+    find_track_by_name,
+    is_valid_obj,
+    read_attr,
+    read_items,
+    strip_track_number_prefix,
+)
 from .tags import Tag
 
 # ``Device.class_name`` values Live uses for VST and Audio Unit plug-ins.
@@ -35,37 +40,13 @@ _SEPARATORS = " :-_."
 # case. A tag_name is a parameter's name without the voice's parameter prefix.
 ModeRules = Mapping[str, Mapping[str, Sequence[str]]]
 
-# Optional leading Ableton Live track-number prefix: typing ``#`` at the start
-# of a track name makes Live show the track number in the UI (for example
-# ``# ST T1 Kick`` or ``4 ST T1 Kick``). Using ``[0-9]`` rather than ``\d``
-# keeps matching to ASCII digits.
-_TRACK_NUMBER_PREFIX_RE = re.compile(r"^(?:#|[0-9]+)[ \t._-]*")
-
 # How many parameter names to list in a "nothing matched" log message.
 _MAX_LISTED_NAMES = 12
 
 
-def _strip_track_number_prefix(name: str) -> str:
-    """Remove a leading ``#`` or Live track number (and any separator) from ``name``."""
-    return _TRACK_NUMBER_PREFIX_RE.sub("", name.lstrip(), count=1)
-
-
 def find_host_track(tracks: Sequence[Any], host_name: str) -> Any | None:
     """Return the first track named ``host_name`` (ignoring case and ``#``/number prefix), or ``None``."""
-    wanted = host_name.strip().casefold()
-    for track in tracks:
-        if not is_valid_obj(track):
-            continue
-        name = read_attr(track, "name", "")
-        if not isinstance(name, str):
-            continue
-        stripped = name.strip()
-        if (
-            stripped.casefold() == wanted
-            or _strip_track_number_prefix(stripped).casefold() == wanted
-        ):
-            return track
-    return None
+    return find_track_by_name(tracks, host_name)
 
 
 def voice_name(track: Any, voice_prefix: str) -> str | None:
@@ -82,7 +63,7 @@ def voice_name(track: Any, voice_prefix: str) -> str | None:
     if not isinstance(name, str):
         return None
     if not name.startswith(voice_prefix):
-        name = _strip_track_number_prefix(name)
+        name = strip_track_number_prefix(name)
         if not name.startswith(voice_prefix):
             return None
     voice = name[len(voice_prefix) :].strip()
