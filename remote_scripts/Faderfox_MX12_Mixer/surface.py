@@ -4,9 +4,9 @@ Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Receives raw unmapped CCs from the MX12
 faders, pots and recall encoder push (never sending fader/pot feedback back to
 the controller; see ``docs/adr/0001-mx12-hardware-is-truth.md``), routes faders
-and pots through ``MixerControls`` and ``PickupControl``, handles Mute Row and
-Select Row buttons and LED feedback via ``ButtonsWatcher``, and runs Hardware
-Recall on a double press of ``RECALL_PUSH_CC``.
+and pots through ``MixerControls`` and ``PickupControl``, handles Mute Row,
+Grey 12 Shift and Select Row buttons and LED feedback via ``ButtonsWatcher``,
+and runs Hardware Recall on a double press of ``RECALL_PUSH_CC``.
 """
 
 import traceback
@@ -101,8 +101,8 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 self._create_recall_push_element()
                 self._refresh_mixer_targets(columns_rebuilt=True)
 
-                # ButtonsWatcher owns the momentary Mute Row and Select Row
-                # buttons and their track.mute / selected_track listeners.
+                # ButtonsWatcher owns the momentary Mute Row, Shift and Select
+                # Row buttons and their track.mute / selected_track listeners.
                 self._buttons_watcher = self.register_disconnectable(
                     ButtonsWatcher(
                         song=self.song,
@@ -257,6 +257,17 @@ class FaderfoxMX12MixerSurface(SimpleControlSurface):
                 f"Unexpected error handling Live value change for {control.name}:\n"
                 f"{traceback.format_exc()}"
             )
+
+    def update_display(self) -> None:
+        """Keep Grey 12's Shift/pin LED in sync when the E16 unpins externally."""
+        try:
+            if self._buttons_watcher is not None:
+                self._buttons_watcher.sync_shift_led()
+        except Exception:  # Never raise into Live.
+            self._log_once(
+                f"Unexpected error syncing Shift LED:\n{traceback.format_exc()}"
+            )
+        super().update_display()
 
     def refresh_state(self) -> None:
         """Re-send all button LEDs when Live loads a Set or MIDI ports change."""

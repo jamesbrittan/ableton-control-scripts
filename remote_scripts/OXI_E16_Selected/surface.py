@@ -3,9 +3,13 @@
 Subclasses ``ableton.v2.control_surface.SimpleControlSurface`` per
 ``docs/adr/0002-framework-choice.md``. Creates 16 absolute CC encoders with
 Live-native parameter mapping and feedback, watches Live's Song, Selected Track
-and Main Track via ``StructureWatcher``, sends OLED Labels, Title and optional
-14-bit Values over SysEx via ``E16Display``, and responds to incoming ``04``
-Hello messages with a full refresh and resend.
+
+and Main Track via  ``StructureWatcher``, sends OLED Labels, Title and optional
+
+14-bit Values over  SysEx via ``E16Display``, and responds to incoming ``04``
+Hello
+messages with a  full refresh and resend
+ .
 """
 
 import traceback

@@ -1,8 +1,13 @@
-"""Pure Mute Row and Select Row logic for Faderfox_MX12_Mixer.
+"""Pure Mute Row, Shift button and Select Row logic for Faderfox_MX12_Mixer.
 
 Handles momentary button presses and LED feedback for the two MX12 button rows:
 - Mute Row (Columns 1-11): toggles ``track.mute``; LED is ``LED_ON`` when
   unmuted and ``LED_OFF`` when muted or when the Column is empty.
+- Shift button (Grey button 12, optional ``SHIFT_BUTTON_CC``): hold while
+  pressing a Select Row button to select that track in Live and on Push
+  without moving ``OXI_E16_Selected``. Grey 12's LED stays lit while held or
+  while the E16 is pinned; a subsequent unshifted Select press brings the E16
+  back in line and turns the LED off.
 - Select Row (Columns 1-12): sets ``song.view.selected_track`` via Live's
   standard API (so Push 3 and OXI_E16_Selected follow naturally); LEDs are
   radio-style with only the Selected Track's Column lit, or all off when the
@@ -35,6 +40,16 @@ def _is_live_object(obj: Any) -> bool:
         return False
 
 
+def _tracks_equal(first: Any, second: Any) -> bool:
+    """Compare two Live (or stub) tracks safely using ``==`` (never ``is``)."""
+    if not _is_live_object(first) or not _is_live_object(second):
+        return False
+    try:
+        return bool(first == second)
+    except Exception:
+        return False
+
+
 class ButtonRows:
     """Pure press handling and LED state calculation for MX12 button rows."""
 
@@ -44,11 +59,47 @@ class ButtonRows:
         config: MixerConfig,
         send_led: Callable[[int, int], None],
         log: Callable[[str], None] | None = None,
+        *,
+        on_pin_select: Callable[[Any], Any] | None = None,
+        on_normal_select: Callable[[Any], None] | None = None,
+        is_e16_pinned: Callable[[], bool] | None = None,
     ) -> None:
         self._columns = columns
         self._config = config
         self._send_led = send_led
         self._log = log
+        self._on_pin_select = on_pin_select
+        self._on_normal_select = on_normal_select
+        self._is_e16_pinned = is_e16_pinned
+        self._shift_held = False
+        self._last_shift_led: int | None = None
+
+    @property
+    def shift_held(self) -> bool:
+        """Return True while the Grey 12 Shift button is held down."""
+        return self._shift_held
+
+    def _is_pinned(self) -> bool:
+        if self._is_e16_pinned is None:
+            return False
+        try:
+            return bool(self._is_e16_pinned())
+        except Exception as exc:
+            self._report(f"Could not read E16 pin state: {exc}")
+            return False
+
+    def on_shift_button(self, value: int) -> bool:
+        """Handle the momentary Grey 12 Shift button CC.
+
+        Updates held state and always re-sends Grey 12's LED so momentary
+        releases never leave the LED dark while the E16 is pinned. Returns
+        True when the held state changed.
+        """
+        is_pressed = value > 0
+        changed = is_pressed != self._shift_held
+        self._shift_held = is_pressed
+        self.send_shift_led()
+        return changed
 
     def on_mute_button(self, column_index: int, value: int) -> bool:
         """Handle a Mute Row button CC for 0-based Column ``column_index``.
@@ -83,6 +134,10 @@ class ButtonRows:
         release (``value <= 0``) so momentary release cannot leave the active
         LED dark. Sets ``song_view.selected_track`` directly via Live's API so
         Push 3 and the E16 script follow through Live's own selection listener.
+        When Grey 12 Shift is held, signals the E16 pin bridge first so the E16
+        stays on its current track while Live and Push move; an unshifted press
+        signals the E16 to follow again (even when re-pressing the already
+        selected Column).
         """
         if not (0 <= column_index < len(self._config.select_button_ccs)):
             return False
@@ -103,11 +158,59 @@ class ButtonRows:
             return False
 
         try:
+            current_track = song_view.selected_track
+        except Exception:
+            current_track = None
+
+        if self._shift_held:
+            if self._on_pin_select is not None and (
+                not _tracks_equal(current_track, track) or self._is_pinned()
+            ):
+                try:
+                    self._on_pin_select(track)
+                except Exception as exc:
+                    self._report(f"Could not request E16 pin: {exc}")
+        elif self._on_normal_select is not None:
+            try:
+                self._on_normal_select(track)
+            except Exception as exc:
+                self._report(f"Could not request E16 follow: {exc}")
+
+        try:
             song_view.selected_track = track
-            return True
         except Exception as exc:
             self._report(f"Could not select Column {column_index + 1}: {exc}")
             return False
+
+        self.sync_shift_led()
+        return True
+
+    def shift_led_value(self) -> int:
+        """Return ``LED_ON`` while Grey 12 Shift is held or E16 is pinned."""
+        return (
+            self._config.led_on
+            if (self._shift_held or self._is_pinned())
+            else self._config.led_off
+        )
+
+    def send_shift_led(self) -> None:
+        """Send the current LED state for the optional Grey 12 Shift button."""
+        cc = self._config.shift_button_cc
+        if cc is None:
+            return
+        value = self.shift_led_value()
+        self._last_shift_led = value
+        self._emit_led(cc, value)
+
+    def sync_shift_led(self) -> None:
+        """Send Grey 12's LED only when its target state changed."""
+        cc = self._config.shift_button_cc
+        if cc is None:
+            return
+        value = self.shift_led_value()
+        if value != self._last_shift_led:
+            self._last_shift_led = value
+            self._emit_led(cc, value)
 
     def mute_led_value(self, column_index: int) -> int:
         """Return ``LED_ON`` when Column ``column_index`` is unmuted, else ``LED_OFF``."""
@@ -166,9 +269,10 @@ class ButtonRows:
             self._emit_select_led(column_index, selected_column)
 
     def send_all_leds(self, selected_track: Any) -> None:
-        """Send every Mute Row and Select Row LED (start, rebuild, Set load)."""
+        """Send every Mute Row, Select Row and Shift button LED."""
         self.send_all_mute_leds()
         self.send_select_leds(selected_track)
+        self.send_shift_led()
 
     def _emit_led(self, cc: int, value: int) -> None:
         try:

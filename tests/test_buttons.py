@@ -10,7 +10,7 @@ assert tests
 
 from Faderfox_MX12_Mixer.buttons import ButtonRows  # noqa: E402
 from Faderfox_MX12_Mixer.columns import Columns  # noqa: E402
-from Faderfox_MX12_Mixer.config import DEFAULT_CONFIG  # noqa: E402
+from Faderfox_MX12_Mixer.config import DEFAULT_CONFIG, validate_config  # noqa: E402
 
 
 class _StubTrack:
@@ -26,8 +26,15 @@ class _StubSongView:
 
 
 class ButtonRowsTests(unittest.TestCase):
-    def _build_setup(self):
-        columns = Columns(DEFAULT_CONFIG.num_track_columns)
+    def _build_setup(
+        self,
+        *,
+        config=DEFAULT_CONFIG,
+        on_pin_select=None,
+        on_normal_select=None,
+        is_e16_pinned=None,
+    ):
+        columns = Columns(config.num_track_columns)
         t1 = _StubTrack("Drums", mute=False)
         t2 = _StubTrack("Bass", mute=True)
         t3 = _StubTrack("Synth", mute=False)
@@ -44,9 +51,12 @@ class ButtonRowsTests(unittest.TestCase):
 
         rows = ButtonRows(
             columns=columns,
-            config=DEFAULT_CONFIG,
+            config=config,
             send_led=record_led,
             log=logs.append,
+            on_pin_select=on_pin_select,
+            on_normal_select=on_normal_select,
+            is_e16_pinned=is_e16_pinned,
         )
         song_view = _StubSongView(selected_track=t1)
         return (
@@ -154,6 +164,10 @@ class ButtonRowsTests(unittest.TestCase):
         cc1 = DEFAULT_CONFIG.select_button_ccs[0]
         cc3 = DEFAULT_CONFIG.select_button_ccs[2]
 
+        # Prime Shift LED cache so normal select press does not emit Shift LED.
+        rows.send_shift_led()
+        sent_history.clear()
+
         # Column 1 is selected: releasing button 1 re-sends LED_ON for CC 1 only.
         self.assertFalse(rows.on_select_button(0, 0, song_view))
         self.assertEqual(sent_history, [(cc1, DEFAULT_CONFIG.led_on)])
@@ -204,12 +218,12 @@ class ButtonRowsTests(unittest.TestCase):
         self.assertIs(song_view.selected_track, t1)
         self.assertEqual(logs, [])
 
-    def test_send_all_leds_sends_both_rows(self):
+    def test_send_all_leds_sends_both_rows_and_shift_button(self):
         _, rows, (t1, _, _, _), _, sent_leds, sent_history, _ = self._build_setup()
 
         rows.send_all_leds(t1)
-        # 11 Mute Row LEDs + 12 Select Row LEDs = 23 LED messages.
-        self.assertEqual(len(sent_history), 23)
+        # 11 Mute Row LEDs + 12 Select Row LEDs + 1 Shift LED = 24 LED messages.
+        self.assertEqual(len(sent_history), 24)
         self.assertEqual(
             sent_leds[DEFAULT_CONFIG.mute_button_ccs[0]], DEFAULT_CONFIG.led_on
         )
@@ -219,6 +233,85 @@ class ButtonRowsTests(unittest.TestCase):
         self.assertEqual(
             sent_leds[DEFAULT_CONFIG.select_button_ccs[1]], DEFAULT_CONFIG.led_off
         )
+        self.assertEqual(
+            sent_leds[DEFAULT_CONFIG.shift_button_cc], DEFAULT_CONFIG.led_off
+        )
+
+    def test_shift_button_pins_on_select_and_syncs_led(self):
+        pinned = [False]
+        pin_calls: list[object] = []
+        normal_calls: list[object] = []
+
+        def on_pin(track):
+            pin_calls.append(track)
+            pinned[0] = True
+            return True
+
+        def on_normal(track):
+            normal_calls.append(track)
+            pinned[0] = False
+
+        _, rows, (t1, t2, _, _), song_view, sent_leds, sent_history, logs = (
+            self._build_setup(
+                on_pin_select=on_pin,
+                on_normal_select=on_normal,
+                is_e16_pinned=lambda: pinned[0],
+            )
+        )
+        shift_cc = DEFAULT_CONFIG.shift_button_cc
+
+        # Holding Grey 12 lights its LED; releasing without pinning turns it off.
+        self.assertTrue(rows.on_shift_button(127))
+        self.assertTrue(rows.shift_held)
+        self.assertEqual(sent_leds[shift_cc], DEFAULT_CONFIG.led_on)
+        self.assertTrue(rows.on_shift_button(0))
+        self.assertFalse(rows.shift_held)
+        self.assertEqual(sent_leds[shift_cc], DEFAULT_CONFIG.led_off)
+
+        # Pressing Shift + already-selected Column 1 when not pinned does not pin.
+        rows.on_shift_button(127)
+        rows.on_select_button(0, 127, song_view)
+        self.assertEqual(pin_calls, [])
+        rows.on_shift_button(0)
+        self.assertEqual(sent_leds[shift_cc], DEFAULT_CONFIG.led_off)
+
+        # Pressing Shift + Column 2 requests a pin and keeps Shift LED on after release.
+        rows.on_shift_button(127)
+        self.assertTrue(rows.on_select_button(1, 127, song_view))
+        self.assertIs(song_view.selected_track, t2)
+        self.assertEqual(pin_calls, [t2])
+        rows.on_shift_button(0)
+        self.assertEqual(sent_leds[shift_cc], DEFAULT_CONFIG.led_on)
+
+        # Unshifted press on Column 2 calls on_normal_select and turns Shift LED off.
+        self.assertTrue(rows.on_select_button(1, 127, song_view))
+        self.assertEqual(normal_calls, [t2])
+        self.assertEqual(sent_leds[shift_cc], DEFAULT_CONFIG.led_off)
+
+        # External unpin is picked up by sync_shift_led() without redundant sends.
+        pinned[0] = True
+        sent_history.clear()
+        rows.sync_shift_led()
+        self.assertEqual(sent_history, [(shift_cc, DEFAULT_CONFIG.led_on)])
+        rows.sync_shift_led()
+        self.assertEqual(len(sent_history), 1)
+
+        pinned[0] = False
+        rows.sync_shift_led()
+        self.assertEqual(sent_history[-1], (shift_cc, DEFAULT_CONFIG.led_off))
+        self.assertEqual(logs, [])
+
+    def test_disabled_shift_button_sends_no_shift_led(self):
+        cfg, errors = validate_config({"SHIFT_BUTTON_CC": None})
+        self.assertEqual(errors, [])
+        _, rows, (t1, _, _, _), _, _, sent_history, _ = self._build_setup(config=cfg)
+
+        rows.send_all_leds(t1)
+        # 11 Mute + 12 Select = 23 LEDs (no Shift LED).
+        self.assertEqual(len(sent_history), 23)
+        sent_history.clear()
+        rows.sync_shift_led()
+        self.assertEqual(sent_history, [])
 
 
 if __name__ == "__main__":

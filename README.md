@@ -5,7 +5,7 @@ Vibe coded, not serious work. Expect mistakes.
 Two Ableton Live 12 Remote Scripts (plus a companion Lua script for the OXI E16) designed to work alongside an Ableton Push 3 in a fixed 12-Column Live Set:
 
 - **`Faderfox_MX12_Mixer`** gives global mixer control across the first 11 Top-level Tracks and the Main Track, with hardware-truth Pick-up, Mute Row and Select Row LED feedback, and Hardware Recall.
-- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx and optional encoder push track jumps. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
+- **`OXI_E16_Selected`** maps Tagged Parameters on the Selected Track and Main Track, plus Selected Track Sends A–D, with live OLED Labels and Title updates over SysEx. When a Syntakt Voice Track is selected it also maps that voice's Overbridge plug-in parameters (see [Overbridge voices](#overbridge-voices-elektron-syntakt)).
 
 See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide and the codebase.
 
@@ -20,12 +20,6 @@ See [`GLOSSARY.md`](GLOSSARY.md) for the exact terms used throughout this guide 
 | 1–8 | `selected_tagged` | Tagged Parameters on the Selected Track | Expands to all 16 encoders on tracks in `FULL_LAYOUT_TRACKS` (default `FX Bus`); Return Tracks mirror `RETURN_TRACK_MIRROR_TRACK` (default `FX Bus`) while keeping their own Title; Main Track shows Main Track Tagged Parameters across 1–16 (`MAIN_SELECTED_SECTIONS`) |
 | 9–12 | `main_tagged` | Main Track encoders in `MAIN_GLOBAL_ENCODERS` (default 1–4) | Mirrors Main Track's Row 1 (encoders 1–4) onto encoders 9–12 on normal tracks; expands to encoders 1–16 on the Main Track; omitted on `FULL_LAYOUT_TRACKS` and mirrored Return Tracks |
 | 13–16 | `selected_sends` | Sends A–D of the Selected Track | Blank where a return track does not exist; omitted on the Main Track, `FULL_LAYOUT_TRACKS` and mirrored Return Tracks |
-
-**Encoder pushes (optional direct track jumps):** Pushing any E16 encoder jumps Live's Selected Track regardless of which track is currently focused (and unpins the E16 if it was pinned via MX12 Grey 12):
-
-- **Encoders 1–14:** Jump to Top-level Tracks 1–14 (excluding group children, matching MX12 Column order)
-- **Encoder 15:** Jump to `FX Bus`
-- **Encoder 16:** Jump to the Main Track
 
 ### Default Faderfox MX12 layout
 
@@ -153,17 +147,12 @@ Faderfox's own quick-start guide recommends putting faders and pots in *snap* mo
 
 Set up a scene for Ableton Live in the **OXI App**:
 
-1. On **Page 1**, configure encoders **1–16** (turn) as:
+1. On **Page 1**, configure encoders **1–16** as:
    - Type: **CC Abs**
    - MIDI channel: **1**
    - CC numbers: **1–16** (encoder 1 → CC 1, …, encoder 16 → CC 16)
    - Range: **0–127**
-2. *(Optional, for encoder push track jumps)* On **Page 1**, configure each encoder's **Push Action** as:
-   - Type: **CC**
-   - MIDI channel: **1** (Same as Page)
-   - CC numbers: **17–32** (encoder 1 push → CC 17, …, encoder 16 push → CC 32)
-   - Mode: **Press Only** (`P.Val = 127`) or **Press & Release** (`127` / `0`)
-3. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
+2. Attach [`lua/e16_live.e16script`](lua/e16_live.e16script) to the scene (the OXI App requires the `.e16script` extension). This script keeps encoders 1–16 as plain CC encoders (so Live's native CC feedback drives the LED rings), updates the OLED Labels and Title from incoming SysEx on Page 1, resets overlays when leaving Page 1, and sends a `04` Hello message on scene load or return to Page 1 so Live repaints everything.
 
 ---
 
@@ -248,8 +237,6 @@ Each script keeps its user-editable settings at the top of its own `config.py`. 
 | --- | --- | --- |
 | `MIDI_CHANNEL` | `1` | MIDI channel (1–16) as shown on the E16 |
 | `ENCODER_CCS` | `tuple(range(1, 17))` (CC 1–16) | Absolute CC numbers for E16 encoders 1–16 |
-| `ENCODER_PUSH_CCS` | `tuple(range(17, 33))` (CC 17–32) | Push Action CC numbers for E16 encoders 1–16 (must not overlap `ENCODER_CCS`; set `()` to disable encoder push jumps) |
-| `ENCODER_PUSH_TARGETS` | `{1: 1, …, 14: 14, 15: "FX Bus", 16: "main"}` | Direct track-jump target per encoder push: positive int for Top-level Track `N`, `"main"` for Main Track, or a track name (case-insensitive, ignoring `#`/number prefix) |
 | `SECTIONS` | `selected_tagged` (1–8), `main_tagged` (9–12), `selected_sends` (13–16) | Encoder Section layout on normal tracks; each encoder 1–16 may appear in at most one section |
 | `MAIN_SELECTED_SECTIONS` | `main_tagged` (1–16) | Encoder Section layout used when the Main Track itself is selected |
 | `MAIN_GLOBAL_ENCODERS` | `(1, 2, 3, 4)` | Main Track encoder slots (1–16, from `MAIN_SELECTED_SECTIONS`) mirrored onto normal tracks' `main_tagged` section (encoders 9–12) |
@@ -342,7 +329,7 @@ luac -p lua/e16_live.e16script
 | Path | Contents |
 | --- | --- |
 | `remote_scripts/Faderfox_MX12_Mixer/` | MX12 Remote Script (Columns 1–12, Pick-up, Mute/Select Rows, Hardware Recall) |
-| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Encoder Push track jumps, Overbridge Voice Track parameters) |
+| `remote_scripts/OXI_E16_Selected/` | E16 Remote Script (Tagged Parameters, Encoder Sections, Sends A–D, SysEx Labels/Title, Overbridge Voice Track parameters) |
 | `lua/e16_live.e16script` | Companion OXI E16 Lua scene script (Labels, Title, page cleanup, `04` Hello) |
 | `tests/` | `unittest` suite for all pure Python modules |
 | [`GLOSSARY.md`](GLOSSARY.md) | Canonical domain terminology used across code and docs |

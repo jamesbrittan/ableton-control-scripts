@@ -11,6 +11,7 @@ from collections.abc import Mapping
 LABEL_MAX_LEN = 4
 TITLE_MAX_LEN = 15
 MAIN_TRACK_TITLE = "Main"
+PINNED_TITLE_PREFIX = "*"
 
 _VOWELS = frozenset("aeiouAEIOU")
 _WHITESPACE_RE = re.compile(r"\s+")
@@ -189,8 +190,14 @@ def dedupe_labels(labels: Mapping[int, str]) -> dict[int, str]:
     return result
 
 
-def make_title(track_name: str, is_main: bool) -> str:
-    """Create the E16 OLED Title (at most 15 ASCII characters)."""
-    if is_main:
-        return MAIN_TRACK_TITLE
-    return to_ascii(track_name).strip()[:TITLE_MAX_LEN]
+def make_title(track_name: str, is_main: bool, *, pinned: bool = False) -> str:
+    """Create the E16 OLED Title (at most 15 ASCII characters).
+
+    When ``pinned`` is True (E16 is decoupled from Live's Selected Track via
+    MX12 Grey 12 + Green), prefixes ``"*"`` so the OLED shows at a glance that
+    the E16 is pinned.
+    """
+    base = MAIN_TRACK_TITLE if is_main else to_ascii(track_name).strip()
+    if pinned and base:
+        return f"{PINNED_TITLE_PREFIX}{base}"[:TITLE_MAX_LEN]
+    return base[:TITLE_MAX_LEN]

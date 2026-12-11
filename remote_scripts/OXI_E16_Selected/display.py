@@ -207,12 +207,14 @@ class E16Display:
         selected_track: Any,
         *,
         force: bool = False,
+        pinned: bool = False,
     ) -> None:
         """Send changed Labels, Title and (if enabled) Values to the E16.
 
         When ``force`` is True (script start, Set load or incoming ``04``
         Hello), all 16 Labels, the Title and (if enabled) all 16 Values are
-        resent regardless of cached values.
+        resent regardless of cached values. When ``pinned`` is True, prefixes
+        the Title with ``"*"`` so the OLED shows the E16 is pinned.
         """
         labels = build_labels(plan, self._short_names, self._overbridge_short_names)
         for encoder_num in range(1, NUM_ENCODERS + 1):
@@ -224,7 +226,7 @@ class E16Display:
             else ""
         )
         track_name = raw_track_name if isinstance(raw_track_name, str) else ""
-        title = make_title(track_name, plan.selected_is_main)
+        title = make_title(track_name, plan.selected_is_main, pinned=pinned)
         self._send_title(title, force=force)
 
         if not self._send_sysex_values:

@@ -19,17 +19,18 @@ from ableton.v2.control_surface import MIDI_CC_TYPE
 from ableton.v2.control_surface.elements import ButtonElement
 
 from .buttons import ButtonRows
+from .e16_pin import is_e16_pinned, request_follow, request_pin
 
 
 class ButtonsWatcher(EventObject):
-    """Owns the MX12 Mute Row and Select Row buttons and their Live listeners."""
+    """Owns the MX12 Mute Row, Shift and Select Row buttons and their Live listeners."""
 
     def __init__(self, song, columns, config, log=None, *a, **k):
         """Create the button elements and wire track/selection listeners.
 
         Create this inside the surface's ``component_guard()`` (docs/adr/0002),
         then call ``refresh_all_leds()`` after ``component_guard()`` exits (and
-        from ``refresh_state()``) to send the initial 23 LED states.
+        from ``refresh_state()``) to send the initial button LED states.
         """
         # *a and **k forward any extra positional/keyword arguments expected by
         # ableton.v2's EventObject base class.
@@ -39,11 +40,15 @@ class ButtonsWatcher(EventObject):
         self._config = config
         self._log = log
         self._elements_by_cc: dict[int, ButtonElement] = {}
+        self._shift_element: ButtonElement | None = None
         self._rows = ButtonRows(
             columns=columns,
             config=config,
             send_led=self._send_led,
             log=log,
+            on_pin_select=request_pin,
+            on_normal_select=self._on_normal_select,
+            is_e16_pinned=is_e16_pinned,
         )
 
         try:
@@ -56,6 +61,10 @@ class ButtonsWatcher(EventObject):
             self._log_problem(
                 f"Could not initialise MX12 buttons:\n{traceback.format_exc()}"
             )
+
+    @staticmethod
+    def _on_normal_select(_track) -> None:
+        request_follow()
 
     def _log_problem(self, message: str) -> None:
         if self._log is not None:
@@ -105,6 +114,20 @@ class ButtonsWatcher(EventObject):
             select_elements, identifiers=select_indices
         )
 
+        shift_cc = self._config.shift_button_cc
+        if shift_cc is not None:
+            shift_button = ButtonElement(
+                is_momentary=True,
+                msg_type=MIDI_CC_TYPE,
+                channel=self._config.midi_channel_index,
+                identifier=shift_cc,
+                send_should_depend_on_forwarding=False,
+                name="MX12_Shift",
+            )
+            self._elements_by_cc[shift_cc] = shift_button
+            self._shift_element = shift_button
+            self._on_shift_button_value.subject = shift_button
+
     def _send_led(self, cc: int, value: int) -> None:
         element = self._elements_by_cc.get(cc)
         if element is not None:
@@ -140,7 +163,7 @@ class ButtonsWatcher(EventObject):
             return None
 
     def refresh_all_leds(self) -> None:
-        """Send every Mute Row and Select Row LED (start, rebuild, Set load)."""
+        """Send every Mute Row, Select Row and Shift button LED."""
         try:
             self._rows.send_all_leds(self._current_selected_track())
         except Exception:  # Never raise into Live.
@@ -148,9 +171,27 @@ class ButtonsWatcher(EventObject):
                 f"Unexpected error refreshing button LEDs:\n{traceback.format_exc()}"
             )
 
+    def sync_shift_led(self) -> None:
+        """Update Grey 12's LED if the E16 pin state changed externally."""
+        try:
+            self._rows.sync_shift_led()
+        except Exception:  # Never raise into Live.
+            self._log_problem(
+                f"Unexpected error syncing Shift LED:\n{traceback.format_exc()}"
+            )
+
     def _on_columns_rebuilt(self) -> None:
         self._rebind_mute_listeners()
         self.refresh_all_leds()
+
+    @listens("value")
+    def _on_shift_button_value(self, value: int) -> None:
+        try:
+            self._rows.on_shift_button(value)
+        except Exception:  # Never raise into Live.
+            self._log_problem(
+                f"Unexpected error handling Shift button:\n{traceback.format_exc()}"
+            )
 
     @listens_group("value")
     def _on_mute_button_value(self, value: int, column_index: int) -> None:

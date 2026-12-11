@@ -145,6 +145,15 @@ class MakeTitleTests(unittest.TestCase):
             "Cafe Bassline D",
         )
 
+    def test_pinned_title_prefixes_asterisk_within_fifteen_chars(self):
+        self.assertEqual(make_title("Drums", is_main=False, pinned=True), "*Drums")
+        self.assertEqual(make_title("Master", is_main=True, pinned=True), "*Main")
+        self.assertEqual(
+            make_title("12345678901234567890", is_main=False, pinned=True),
+            "*12345678901234",
+        )
+        self.assertEqual(make_title("", is_main=False, pinned=True), "")
+
 
 if __name__ == "__main__":
     unittest.main()

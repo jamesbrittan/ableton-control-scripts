@@ -19,7 +19,6 @@ from Faderfox_MX12_Mixer import config  # noqa: E402
 from Faderfox_MX12_Mixer.columns import Columns, select_column_tracks  # noqa: E402
 from Faderfox_MX12_Mixer.log_once import OnceLogger  # noqa: E402
 
-
 _CONFIG_PATH = (
     Path(__file__).resolve().parent.parent
     / "remote_scripts"
@@ -37,8 +36,10 @@ def load_edited_config(name: str, value_source: str) -> types.ModuleType:
     """
     source = _CONFIG_PATH.read_text()
     # (?m) makes ^ match at the start of each line, so only the top-level
-    # constant is replaced.
-    edited, count = re.subn(rf"(?m)^{name} = .*$", f"{name} = {value_source}", source)
+    # constant (with or without a type annotation) is replaced.
+    edited, count = re.subn(
+        rf"(?m)^{name}(?::[^=]+)? = .*$", f"{name} = {value_source}", source
+    )
     assert count == 1, name
     module = types.ModuleType("Faderfox_MX12_Mixer.edited_config")
     # __package__ lets the copy's "from .pickup import ..." resolve.
@@ -90,6 +91,7 @@ class MixerConfigTests(unittest.TestCase):
         self.assertEqual(cfg.send_a_ccs, tuple(range(1, 12)))
         self.assertEqual(cfg.send_b_ccs, tuple(range(13, 24)))
         self.assertEqual(cfg.mute_button_ccs, tuple(range(37, 48)))
+        self.assertEqual(cfg.shift_button_cc, 48)
         self.assertEqual(cfg.select_button_ccs, tuple(range(49, 61)))
         self.assertEqual(cfg.recall_push_cc, 62)
         self.assertEqual(cfg.pickup_mode, "pickup")
@@ -102,20 +104,27 @@ class MixerConfigTests(unittest.TestCase):
             *cfg.send_a_ccs,
             *cfg.send_b_ccs,
             *cfg.mute_button_ccs,
+            cfg.shift_button_cc,
             *cfg.select_button_ccs,
             cfg.recall_push_cc,
         }
-        for unclaimed_cc in (12, 24, 48, 61):
+        for unclaimed_cc in (12, 24, 61):
             self.assertNotIn(unclaimed_cc, claimed)
 
     def test_valid_overrides_are_kept(self):
         cfg, errors = config.validate_config(
-            {"MIDI_CHANNEL": 5, "PICKUP_MODE": "jump", "DOUBLE_PRESS_SECONDS": 1}
+            {
+                "MIDI_CHANNEL": 5,
+                "PICKUP_MODE": "jump",
+                "DOUBLE_PRESS_SECONDS": 1,
+                "SHIFT_BUTTON_CC": None,
+            }
         )
         self.assertEqual(errors, [])
         self.assertEqual(cfg.midi_channel, 5)
         self.assertEqual(cfg.pickup_mode, "jump")
         self.assertEqual(cfg.double_press_seconds, 1.0)
+        self.assertIsNone(cfg.shift_button_cc)
 
     def test_invalid_setting_falls_back_alone_and_keeps_valid_ones(self):
         cfg, errors = config.validate_config({"MIDI_CHANNEL": 5, "PICKUP_MODE": "snap"})
@@ -145,13 +154,22 @@ class MixerConfigTests(unittest.TestCase):
             {"FADER_CCS": (25, 26)},
             {"SEND_A_CCS": "1234"},
             {"MUTE_BUTTON_CCS": tuple(range(37, 47)) + (200,)},
+            {"SHIFT_BUTTON_CC": 25},  # clashes with FADER_CCS
+            {"SHIFT_BUTTON_CC": "48"},
+            {"SHIFT_BUTTON_CC": True},
+            {"SHIFT_BUTTON_CC": 128},
             {"RECALL_PUSH_CC": 25},  # clashes with FADER_CCS
             {"RECALL_PUSH_CC": ["62"]},
         ):
             with self.subTest(override=override):
                 cfg, errors = config.validate_config({"MIDI_CHANNEL": 5, **override})
                 self.assertEqual(cfg.fader_ccs, config.DEFAULT_CONFIG.fader_ccs)
-                self.assertEqual(cfg.recall_push_cc, config.DEFAULT_CONFIG.recall_push_cc)
+                self.assertEqual(
+                    cfg.shift_button_cc, config.DEFAULT_CONFIG.shift_button_cc
+                )
+                self.assertEqual(
+                    cfg.recall_push_cc, config.DEFAULT_CONFIG.recall_push_cc
+                )
                 self.assertEqual(cfg.midi_channel, 5)
                 self.assertTrue(errors)
 
@@ -164,6 +182,7 @@ class MixerConfigTests(unittest.TestCase):
             "PICKUP_MODE": ('"Pickup"', "pickup_mode", "pickup"),
             "DOUBLE_PRESS_SECONDS": ("10**400", "double_press_seconds", 0.4),
             "FADER_CCS": ("(1, 2)", "fader_ccs", tuple(range(25, 37))),
+            "SHIFT_BUTTON_CC": ("200", "shift_button_cc", 48),
             "NUM_TRACK_COLUMNS": ("8", "num_track_columns", 11),
         }
         for name, (value_source, field_name, factory_value) in edits.items():
@@ -197,6 +216,7 @@ class MixerConfigTests(unittest.TestCase):
 
         for name, value in (
             ("FADER_CCS", (huge,) + tuple(range(26, 37))),
+            ("SHIFT_BUTTON_CC", huge),
             ("RECALL_PUSH_CC", huge),
         ):
             with self.subTest(name=name):

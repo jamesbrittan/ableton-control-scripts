@@ -5,8 +5,8 @@ Edit the constants below to match your MX12 setup. When Live loads the script,
 factory default and produces a message the script logs to ``Log.txt``; the
 other values you set are still used.
 
-CC 12, 24, 48 and 61 are deliberately unclaimed so they stay available for
-Live's own MIDI Map mode.
+CC 12, 24 and 61 are deliberately unclaimed so they stay available for Live's
+own MIDI Map mode. Set ``SHIFT_BUTTON_CC = None`` to leave CC 48 unclaimed too.
 """
 
 import math
@@ -33,8 +33,15 @@ SEND_A_CCS = tuple(range(1, 12))
 # Bottom pot CCs for Columns 1-11 (Send B). CC 24 is deliberately unclaimed.
 SEND_B_CCS = tuple(range(13, 24))
 
-# Grey button CCs for Columns 1-11 (Mute Row). CC 48 is deliberately unclaimed.
+# Grey button CCs for Columns 1-11 (Mute Row).
 MUTE_BUTTON_CCS = tuple(range(37, 48))
+
+# Grey button 12 CC used as a momentary Shift modifier for Select Row:
+# hold this button while pressing a green Select button to select that track
+# in Live and on Push without moving the OXI E16 (pressing a green button
+# without Shift brings the E16 back in line). Set to None to disable and
+# leave CC 48 unclaimed for Live's MIDI Map mode.
+SHIFT_BUTTON_CC: int | None = 48
 
 # Green button CCs for Columns 1-12 (Select Row; Column 12 selects Main Track).
 SELECT_BUTTON_CCS = tuple(range(49, 61))
@@ -72,6 +79,7 @@ class MixerConfig:
     send_a_ccs: tuple[int, ...] = tuple(range(1, 12))
     send_b_ccs: tuple[int, ...] = tuple(range(13, 24))
     mute_button_ccs: tuple[int, ...] = tuple(range(37, 48))
+    shift_button_cc: int | None = 48
     select_button_ccs: tuple[int, ...] = tuple(range(49, 61))
     recall_push_cc: int = 62
     pickup_mode: str = MODE_PICKUP
@@ -233,6 +241,13 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
         else:
             cc_errors.append(error)
 
+    shift_button_cc = raw.get("SHIFT_BUTTON_CC", defaults.shift_button_cc)
+    if shift_button_cc is not None and not _is_midi_value(shift_button_cc):
+        cc_errors.append(
+            f"SHIFT_BUTTON_CC must be None or an integer from 0 to 127 "
+            f"(got {show_value(shift_button_cc)})"
+        )
+
     recall_push_cc = raw.get("RECALL_PUSH_CC", defaults.recall_push_cc)
     if not _is_midi_value(recall_push_cc):
         cc_errors.append(
@@ -241,6 +256,8 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
 
     if not cc_errors:
         claimed = [cc for ccs in cc_values.values() for cc in ccs] + [recall_push_cc]
+        if shift_button_cc is not None:
+            claimed.append(shift_button_cc)
         # A set keeps one copy of each number, so a shorter set means two
         # controls share a CC.
         if len(set(claimed)) != len(claimed):
@@ -258,12 +275,14 @@ def validate_config(raw: Mapping[str, Any]) -> tuple[MixerConfig, list[str]]:
         cc_values = {
             field_name: getattr(defaults, field_name) for field_name, _, _ in cc_specs
         }
+        shift_button_cc = defaults.shift_button_cc
         recall_push_cc = defaults.recall_push_cc
 
     return (
         MixerConfig(
             midi_channel=midi_channel,
             num_track_columns=num_track_columns,
+            shift_button_cc=shift_button_cc,
             recall_push_cc=recall_push_cc,
             pickup_mode=pickup_mode,
             led_on=led_on,
